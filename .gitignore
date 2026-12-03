@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.netlify/
+.openai/
+.env
+.env.*
+!.env.example
+*.log
+*.local
+*backup*.json
