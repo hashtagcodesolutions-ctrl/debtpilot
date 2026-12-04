@@ -20,12 +20,20 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version-file: .node-version
-          package-manager-cache: false
+          cache: npm
+      - run: npm ci
       - run: npm test
       - run: npm run build
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+          DEBTPILOT_ORIGIN: ${{ vars.DEBTPILOT_ORIGIN }}
+          DEBTPILOT_REQUIRE_CONFIG: ${{ vars.DEBTPILOT_CI_DEPLOY == 'true' && github.ref == 'refs/heads/main' }}
       - name: Check deploy assets
         run: |
           test -s dist/index.html
+          test -s dist/cloud-bootstrap.bundle.js
+          test -s dist/privacy.html
           test -s dist/engine.js
           test -s dist/personal.js
           test -s dist/app.js
@@ -39,9 +47,9 @@ jobs:
           retention-days: 7
 
   production:
-    name: Deploy to private Netlify project
+    name: Deploy to the Google-gated Netlify app
     needs: verify
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.NETLIFY_PRIVATE_VERIFIED == 'true'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DEBTPILOT_CI_DEPLOY == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: production

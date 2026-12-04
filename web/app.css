@@ -26,3 +26,9 @@ dialog{max-height:88dvh;width:min(100% - 1.2rem,34rem);background:var(--canvas);
 .pay-detail{font-size:.87rem;overflow-wrap:anywhere}
 .pay-detail p{margin:.5rem 0}
 .pay-detail ul{margin:.45rem 0;padding-left:1.2rem}
+
+[hidden]{display:none!important}
+.auth-gate{padding:clamp(24px,7vw,70px);width:min(100% - 26px,560px);margin:clamp(28px,12vh,115px) auto;background:#fff;border:1px solid #dde4dc;border-radius:24px;color:#13291e}
+.auth-brand{color:#285f47;font-weight:800}
+.auth-gate h1{margin:10px 0;font-size:clamp(2rem,8vw,3.2rem);letter-spacing:-.04em}
+.auth-gate p{line-height:1.5}.auth-gate .btn{min-height:44px}

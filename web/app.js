@@ -21,8 +21,9 @@ function sample(){
  data.entries=[{id:"demo-food",date:shift(today,-3),kind:"expense",name:"Groceries",amount:"5300",category:"Food"},{id:"demo-transport",date:shift(today,-1),kind:"expense",name:"Transport",amount:"2200",category:"Travel"}];
  return data;
 }
-let localOK=true, data=sample();
-try{const old=localStorage.getItem(key);if(old){const v=JSON.parse(old);actual(v,today);data=v;}}catch{localOK=false;}
+const vault=window.releaseVault;
+let localOK=true,saving=false, data=vault?(vault.initial??blank()):sample();
+try{const old=vault?null:localStorage.getItem(key);if(old){const v=JSON.parse(old);actual(v,today);data=v;}}catch{localOK=false;}
 const defaults={goal:3,custom:"",mode:"balanced",strategy:"adaptive",scenario:"conservative",salaryDelay:0,projectDelay:0,reduceFlex:25,extraShock:"0",approveCuts:false};
 let config={...defaults}, view="home", base=null, current=null, payView=null, paydayDay="", paydayStress=false, financial=null, timer=null, afterSubmit=null;
 const TABS=[["home","Home","M3 10 12 3l9 7v10h-6v-6H9v6H3z"],["loans","Loans","m2 8 10-5 10 5-10 5z M2 12l10 5 10-5M2 16l10 5 10-5"],["activity","Activity","M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5"],["forecast","Forecast","M3 18l6-6 4 4 8-10M15 6h6v6"]];
@@ -33,7 +34,12 @@ const risk={TARGET_FEASIBLE:"Target feasible in this forecast",UNVERIFIED_TERMS:
 const actions=()=>[...financial.live.values()].filter(x=>x.p+x.i+x.f>0n);
 const val=(s,v)=>'<input name="'+s+'" value="'+h(v)+'">';
 function notice(s){$("toast").textContent=s;clearTimeout(timer);timer=setTimeout(()=>$("toast").textContent="",3000);}
-function save(candidate){actual(candidate,today);data=candidate;try{localStorage.setItem(key,JSON.stringify(data));localOK=true;}catch{localOK=false;notice("Browser storage is unavailable. Download a backup.");}refresh();render();}
+async function save(candidate){
+ actual(candidate,today);
+ if(vault){candidate={...candidate,sample:false};await vault.save(candidate);}
+ else try{localStorage.setItem(key,JSON.stringify(candidate));localOK=true;}catch{localOK=false;notice("Browser storage is unavailable. Download a backup.");}
+ data=candidate;refresh();render();
+}
 function refresh(){
  financial=actual(data,today);
  payView=payday(data,today,config);
@@ -54,7 +60,7 @@ function dialog(title,body,fn,buttons=""){
  afterSubmit=fn;if(!diag.open)diag.showModal();
 }
 function error(e){$("form-error").hidden=false;$("form-error").textContent=e.message??String(e);}
-$("form").addEventListener("submit",ev=>{ev.preventDefault();try{afterSubmit?.(new FormData(ev.target));if(diag.open)diag.close();}catch(e){error(e);}});
+$("form").addEventListener("submit",async ev=>{ev.preventDefault();if(saving)return;saving=true;const buttons=[...ev.target.querySelectorAll("button")];buttons.forEach(b=>b.disabled=true);try{await afterSubmit?.(new FormData(ev.target));if(diag.open)diag.close();}catch(e){error(e);}finally{saving=false;buttons.forEach(b=>b.disabled=false);}});
 $("close").onclick=()=>diag.close(); $("settings").onclick=showSettings;
 function opts(map,value){return Object.entries(map).map(([v,t])=>'<option value="'+h(v)+'"'+(String(value)===v?' selected':'')+'>'+h(t)+'</option>').join("");}
 function fld(label,name,value,type="text",more=""){
@@ -66,15 +72,15 @@ const read=(f,n)=>String(f.get(n)??"").trim();
 const moneyField=(f,n,optional=false)=>{const x=read(f,n);return !x&&optional?"":money(cents(x));};
 const btn=(a,t,c="")=>'<button type="button" class="btn '+c+'" data-action="'+h(a)+'">'+h(t)+'</button>';
 const link=(a,t)=>'<button type="button" class="text-btn" data-action="'+h(a)+'">'+h(t)+'</button>';
-function settingsForm(){return '<div class="controls">'+amt("Opening available cash","opening",data.opening)+fld("Opening balance date","baseDate",data.baseDate,"date",'required max="'+today+'"')+amt("Hard cash minimum","floor",data.floor)+amt("Flexible buffer","buffer",data.buffer)+amt("Savings target (optional)","savingsGoal",data.savingsGoal??"0")+fld("Dynamic reserve days","days",data.reserveDays,"number",'min="0" max="60" required')+'<label class="check wide"><input type="checkbox" name="learning" '+(data.learning!==false?"checked":"")+'> Learn from my posted activity on this device</label></div><p class="caption">Reserve is the greater of your hard minimum and essential expenses in the next reserve-day window. Raising your goal speed never lowers the hard minimum.</p><p class="caption">Inputs stay in this browser only. Backups are not encrypted. Do not enter bank account numbers or passwords.</p><p class="caption"><a href="https://chatgpt.com/share/6b11e1cc-e46c-83e8-9564-bdfaa5166bed" target="_blank" rel="noopener">Finance research used for this build</a></p>';}
+function settingsForm(){return '<div class="controls">'+amt("Opening available cash","opening",data.opening)+fld("Opening balance date","baseDate",data.baseDate,"date",'required max="'+today+'"')+amt("Hard cash minimum","floor",data.floor)+amt("Flexible buffer","buffer",data.buffer)+amt("Savings target (optional)","savingsGoal",data.savingsGoal??"0")+fld("Dynamic reserve days","days",data.reserveDays,"number",'min="0" max="60" required')+'<label class="check wide"><input type="checkbox" name="learning" '+(data.learning!==false?"checked":"")+'> Learn from my posted activity on this device</label></div><p class="caption">Reserve is the greater of your hard minimum and essential expenses in the next reserve-day window. Raising your goal speed never lowers the hard minimum.</p><p class="caption">'+(vault?'Your signed-in ledger is saved to your private Supabase workspace. The personal model calculates in this browser.':'Inputs stay in this browser only.')+' Backups are not encrypted. Do not enter bank account numbers or passwords.</p><p class="caption"><a href="https://chatgpt.com/share/6b11e1cc-e46c-83e8-9564-bdfaa5166bed" target="_blank" rel="noopener">Finance research used for this build</a></p>';}
 function showSettings(){
- dialog("Your settings",settingsForm(),f=>{
+ dialog("Your settings",settingsForm(),async f=>{
   const next={...data,opening:money(cents(read(f,"opening"),true)),baseDate:read(f,"baseDate"),floor:moneyField(f,"floor"),buffer:moneyField(f,"buffer"),reserveDays:Number(read(f,"days")),savingsGoal:moneyField(f,"savingsGoal",true)||"0",learning:f.has("learning")};
-  save(next);notice("Settings saved.");
+  await save(next);notice("Settings saved.");
  },'<button class="btn" type="button" id="export">Export backup</button><button class="btn" type="button" id="import">Import backup</button><button class="btn" type="button" id="new">Start blank</button>');
  $("export").onclick=()=>{const u=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=u;a.download="debtpilot-backup.json";a.click();setTimeout(()=>URL.revokeObjectURL(u),1500);};
- $("import").onclick=()=>{const pick=document.createElement("input");pick.type="file";pick.accept=".json,application/json";pick.onchange=async()=>{try{const file=pick.files?.[0];if(!file)return;if(file.size>2e6)throw new Error("Backup is too large.");const v=JSON.parse(await file.text());actual(v,today);if(!confirm("Replace this browser's current DebtPilot data with this backup?"))return;clearPaydaySnapshots();save(v);diag.close();notice("Backup imported.");}catch(e){error(e);}};pick.click();};
- $("new").onclick=()=>{if(confirm("Replace this browser’s current plan with a blank one? Export a backup first if you want to keep it.")){clearPaydaySnapshots();save(blank());diag.close();notice("Blank workspace created.");}};
+ $("import").onclick=()=>{const pick=document.createElement("input");pick.type="file";pick.accept=".json,application/json";pick.onchange=async()=>{try{const file=pick.files?.[0];if(!file)return;if(file.size>2e6)throw new Error("Backup is too large.");const v=JSON.parse(await file.text());actual(v,today);if(!confirm("Replace this browser's current DebtPilot data with this backup?"))return;clearPaydaySnapshots();await save(v);diag.close();notice("Backup imported.");}catch(e){error(e);}};pick.click();};
+ $("new").onclick=async()=>{try{if(confirm("Replace this browser’s current plan with a blank one? Export a backup first if you want to keep it.")){clearPaydaySnapshots();await save(blank());diag.close();notice("Blank workspace created.");}}catch(e){error(e);}};
 }
 function loanForm(id){
  const existing=data.loans.find(l=>l.id===id), l=existing??loanDefault();
@@ -88,23 +94,23 @@ function loanForm(id){
  original+(locked?"":amt("Opening principal","principal",l.principal)+amt("Opening accrued interest","interest",l.interest)+amt("Opening lender fees","fees",l.fees))+
  sel("Interest method","method",method,l.method)+amt("Rate (%) · monthly or annual above","rate",l.rate)+fld("Monthly interest anchor","anchor",l.anchor,"date")+
  amt("Monthly minimum","minimum",l.minimum)+fld("First minimum due","due",l.due,"date")+fld("Hard settlement deadline","deadline",l.deadline,"date")+
- sel("Personal priority","priority",{1:"1 · Low",2:"2 · Flexible",3:"3 · Normal",4:"4 · High",5:"5 · Urgent"},l.priority)+fld("Priority reason","reason",l.reason,"text",'maxlength="100"')+'</div>'+more,f=>{
+ sel("Personal priority","priority",{1:"1 · Low",2:"2 · Flexible",3:"3 · Normal",4:"4 · High",5:"5 · Urgent"},l.priority)+fld("Priority reason","reason",l.reason,"text",'maxlength="100"')+'</div>'+more,async f=>{
   const rateDate=read(f,"rateDate"),newRate=read(f,"newRate");
   let rateChanges=[...l.rateChanges??[]];if(rateDate||newRate){if(!rateDate||!newRate)throw new Error("Specify both the new rate and effective date.");rateChanges=rateChanges.filter(x=>x.date!==rateDate);rateChanges.push({date:rateDate,rate:newRate});}
   const next={...l,name:read(f,"name"),type:read(f,"type"),original:moneyField(f,"original"),
    principal:locked?l.principal:moneyField(f,"principal"),interest:locked?l.interest:moneyField(f,"interest"),fees:locked?l.fees:moneyField(f,"fees"),method:read(f,"method"),rate:read(f,"rate")||"0",anchor:read(f,"anchor"),minimum:moneyField(f,"minimum"),due:read(f,"due"),deadline:read(f,"deadline"),priority:Number(read(f,"priority")),reason:read(f,"reason"),lateFee:moneyField(f,"lateFee"),earlyFee:moneyField(f,"earlyFee"),partial:f.has("partial"),quote:moneyField(f,"quote",true),quoteDate:read(f,"quoteDate"),rateChanges};
   if(cents(next.minimum)>0n&&!next.due)throw new Error("Enter a due date for the monthly minimum.");
   if(next.method==="monthly"&&!next.anchor)throw new Error("Enter the lender’s monthly interest anchor.");
-  const copy=structuredClone(data);copy.loans=existing?copy.loans.map(x=>x.id===id?next:x):[...copy.loans,next];save(copy);notice("Loan saved; forecast updated.");
+  const copy=structuredClone(data);copy.loans=existing?copy.loans.map(x=>x.id===id?next:x):[...copy.loans,next];await save(copy);notice("Loan saved; forecast updated.");
  },existing?'<button class="btn" type="button" id="archive">'+(l.archived?"Restore":"Archive settled loan")+"</button>":"");
- if(existing)$("archive").onclick=()=>{try{const x=financial.live.get(id);if(!l.archived&&x.p+x.i+x.f>0n)throw new Error("Only settled loans can be archived. Record the actual payment first.");save({...data,loans:data.loans.map(q=>q.id===id?{...q,archived:!q.archived}:q)});diag.close();notice(l.archived?"Loan restored.":"Settled loan archived.");}catch(e){error(e);}};
+ if(existing)$("archive").onclick=async()=>{try{const x=financial.live.get(id);if(!l.archived&&x.p+x.i+x.f>0n)throw new Error("Only settled loans can be archived. Record the actual payment first.");await save({...data,loans:data.loans.map(q=>q.id===id?{...q,archived:!q.archived}:q)});diag.close();notice(l.archived?"Loan restored.":"Settled loan archived.");}catch(e){error(e);}};
 }
 function scheduledForm(id){
  const x=data.scheduled.find(e=>e.id===id)??{id:uid(),name:"",kind:"salary",amount:"0",date:today,repeat:false,category:"",canceled:false};
  dialog(id?"Edit scheduled income or bill":"Schedule income or a bill",'<div class="controls">'+fld("Name","name",x.name,"text",'required maxlength="60"')+sel("Type","kind",kinds,x.kind)+amt("Amount (Rs.)","amount",x.amount)+fld("First forecast date","date",x.date,"date","required")+fld("Category","category",x.category,"text",'maxlength="42"')+sel("Repeating salary rule","payrollRule",{"date":"Same day of month (clamped)","month-end":"Last calendar day","last-weekday":"Last Mon–Fri (no holiday adjustment)"},x.payrollRule??"date")+
- '<label class="check"><input type="checkbox" name="repeat" '+(x.repeat?"checked":"")+'> Repeat monthly</label><label class="check wide"><input type="checkbox" name="canceled" '+(x.canceled?"checked":"")+'> Cancel future occurrences</label></div>',f=>{
+ '<label class="check"><input type="checkbox" name="repeat" '+(x.repeat?"checked":"")+'> Repeat monthly</label><label class="check wide"><input type="checkbox" name="canceled" '+(x.canceled?"checked":"")+'> Cancel future occurrences</label></div>',async f=>{
   const y={...x,name:read(f,"name"),kind:read(f,"kind"),amount:moneyField(f,"amount"),date:read(f,"date"),category:read(f,"category"),repeat:f.has("repeat"),canceled:f.has("canceled"),payrollRule:read(f,"payrollRule")};
-  save({...data,scheduled:id?data.scheduled.map(v=>v.id===id?y:v):[...data.scheduled,y]});notice("Schedule saved.");
+  await save({...data,scheduled:id?data.scheduled.map(v=>v.id===id?y:v):[...data.scheduled,y]});notice("Schedule saved.");
  });
 }
 function addEntry(pre={}){
@@ -114,7 +120,7 @@ function addEntry(pre={}){
  const ek={...entries};delete ek.reversal;
  dialog("Record actual activity",'<div class="controls">'+sel("Activity type","kind",ek,pre.kind??"expense")+fld("Date","date",today,"date",'required max="'+today+'"')+fld("Description","name",pre.name??"","text",'required maxlength="70"')+amt("Amount (Rs.)","amount",pre.amount??"")+fld("Category","category",pre.category??"","text",'maxlength="42"')+
  sel("Expense type for learning","spendType",{"":"Unclassified","flexible":"Flexible · e.g. dining, shopping","essential":"Essential"},pre.spendType??"")+sel("Loan (payments and charges)","loanId",loanOptions,pre.loanId??"")+'<label>Minimum due date (optional)<input name="minimumDate" type="date" value="'+h(pre.minimumDate??"")+'"></label>'+sel("Link to scheduled income or bill","linked",binding,pre.linked??"")+
- '</div><p class="caption">Record a payment only after it happens. This form never sends money.</p>',f=>{
+ '</div><p class="caption">Record a payment only after it happens. This form never sends money.</p>',async f=>{
   const kind=read(f,"kind"),linked=read(f,"linked");const [scheduledId,scheduledDate]=linked.split("|");
   if(linked&&!["income","expense"].includes(kind))throw new Error("Only an actual receipt or expense can match that schedule.");
   const match=ready.find(x=>linked===x.id+"|"+x.date);
@@ -122,14 +128,14 @@ function addEntry(pre={}){
   const loanId=read(f,"loanId"), minimumDate=read(f,"minimumDate");
   if(minimumDate&&kind!=="payment")throw new Error("Only loan payments can match a minimum.");
   const e={id:uid(),date:read(f,"date"),kind,name:read(f,"name"),amount:moneyField(f,"amount"),category:read(f,"category"),spendType:kind==="expense"?(read(f,"spendType")||undefined):undefined,loanId:loanId||undefined,scheduledId:scheduledId||undefined,scheduledDate:scheduledDate||minimumDate||undefined};
-  save({...data,entries:[...data.entries,e]});notice("Recorded. The plan was recalculated.");
+  await save({...data,entries:[...data.entries,e]});notice("Recorded. The plan was recalculated.");
  });
 }
 function reverseEntry(id){
  const e=data.entries.find(e=>e.id===id);if(!e)return;
- dialog("Reverse this entry?",'<p class="caption">'+h(e.name)+" · "+h(fmt(e.amount))+". The original stays in Activity. Only its financial effect is removed.</p>",()=>{
+ dialog("Reverse this entry?",'<p class="caption">'+h(e.name)+" · "+h(fmt(e.amount))+". The original stays in Activity. Only its financial effect is removed.</p>",async()=>{
   const r={id:uid(),date:today,kind:"reversal",name:"Reversal: "+e.name,amount:e.amount,reversalOf:e.id};
-  save({...data,entries:[...data.entries,r]});notice("Entry reversed.");
+  await save({...data,entries:[...data.entries,r]});notice("Entry reversed.");
  });
 }
 const rowIcon={"↓":"M12 3v17m-6-6 6 6 6-6","↑":"M12 21V4m-6 6 6-6 6 6","↗":"M6 18 18 6m-7 0h7v7","▣":"M3 6h18v12H3z M3 10h18","·":"M5 12h14"};
@@ -145,7 +151,7 @@ function home(){
  const spent=financial.eligible.filter(x=>x.kind==="expense"&&x.date.startsWith(mo)).reduce((a,x)=>a+cents(x.amount),0n);
  const planRows=base.payments.filter(p=>p.kind==="required"||p.date!==today||cents(base.safeNow)>0n).slice(0,5).map(p=>row(p.kind==="required"?"▣":"↗",p.name,fd(p.date)+" · "+p.reason,am(p.amount))).join("");
  const conflict=base.issues.find(i=>i.code==="reserve"||i.code==="minimum"||i.code==="deadline");
- return '<p class="sample">'+(data.sample?"Sample data · LKR":"My plan · LKR · saved on this device")+(localOK?"":" · storage unavailable")+'</p><section class="hero"><h2>Your debt progress</h2><div class="percent"><strong>'+pct+'%</strong><span>paid</span></div><div class="bar" role="progressbar" aria-label="Estimated debt progress" aria-valuenow="'+pct+'"><i style="width:'+pct+'%"></i></div><div class="hero-facts"><div><span>Outstanding debt</span><strong>'+h(fmt(money(open)))+'</strong></div><div><span>Estimated debt-free</span><strong>'+h(fd(base.feasibleDate))+'</strong></div></div></section>'+
+ return '<p class="sample">'+(data.sample?"Sample data · LKR":vault?"My plan · LKR · saved to your account":"My plan · LKR · saved on this device")+(localOK?"":" · storage unavailable")+'</p><section class="hero"><h2>Your debt progress</h2><div class="percent"><strong>'+pct+'%</strong><span>paid</span></div><div class="bar" role="progressbar" aria-label="Estimated debt progress" aria-valuenow="'+pct+'"><i style="width:'+pct+'%"></i></div><div class="hero-facts"><div><span>Outstanding debt</span><strong>'+h(fmt(money(open)))+'</strong></div><div><span>Estimated debt-free</span><strong>'+h(fd(base.feasibleDate))+'</strong></div></div></section>'+
  '<div class="metrics">'+[["Available cash",fmt(base.open)],["Safe extra today",fmt(base.safeNow)],["Expenses recorded this month",fmt(money(spent))],["Protected cash",fmt(now.reserve)]].map(([a,b])=>'<div class="metric"><span>'+h(a)+'</span><strong>'+h(b)+'</strong></div>').join("")+'</div>'+
   '<p class="caption"><a href="#forecast">Open Payday Forecast</a> · '+(payView.next?'Next scheduled salary: '+h(fd(payView.next.date)):'Set up a salary date')+'</p>'+
  btn("entry","+ Add activity","lime full")+(conflict?'<p class="alert">'+h(conflict.name)+" · "+h(fd(conflict.date))+" · short by "+h(fmt(conflict.amount))+". Review the forecast before adding an extra payment.</p>":"")+
@@ -195,7 +201,7 @@ const snapshotId="debtpilot-payday-snapshot-v1";
 const clearPaydaySnapshots=()=>{try{localStorage.removeItem(snapshotId);}catch{}};
 const readSnapshots=()=>{try{const a=JSON.parse(localStorage.getItem(snapshotId)||"[]");return Array.isArray(a)?a.filter(q=>q&&typeof q.date==="string"&&typeof q.payday==="string"&&typeof q.currentLow==="string"&&typeof q.extra==="string"):[];}catch{return [];}};
 function savePaydaySnapshot(){
- if(data.sample||!payView.next)return;
+ if(vault||data.sample||!payView.next)return;
  try{
   const prior=readSnapshots();
   if(prior.some(x=>x.date===today))return;
@@ -235,7 +241,7 @@ function renderPayday(){
  const first=v.current.issues.find(i=>i.code==="reserve"||i.code==="minimum"||i.code==="deadline");
  const day=dates.includes(paydayDay)?paydayDay:(first?.date||v.next?.date||v.end);
  paydayDay=day;
- const recent=data.sample?undefined:readSnapshots().filter(x=>x.date!==today).at(-1);
+ const recent=data.sample||vault?undefined:readSnapshots().filter(x=>x.date!==today).at(-1);
  const nextAction=!v.next?"Schedule a fixed salary to check the next payday. Extra payments stay at zero until then.":
   now?"Hold extra payments. "+now.name+" falls short by "+fmt(now.amount)+" on "+fd(now.date)+" in the stress test.":
   cents(base.safeNow)>0n?"The plan found up to "+fmt(base.safeNow)+" for extra repayments today. Review the loan and lender terms first.":
@@ -283,7 +289,7 @@ function forecast(){
 }
 function render(){
  $("nav").innerHTML=TABS.map(([id,t,icon])=>'<a href="#'+id+'" '+(id===view?'aria-current="page"':'')+'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="'+icon+'"/></svg>'+t+'</a>').join("");
- $("main").innerHTML=({home,loans,activity,forecast}[view])()+'<p class="footer">Browser-local workspace · estimates only · no bank connection or automatic payments.</p>';
+ $("main").innerHTML=({home,loans,activity,forecast}[view])()+'<p class="footer">'+(vault?'Private signed-in workspace':'Browser-local workspace')+' · estimates only · no bank connection or automatic payments.</p>';
  if(view==="forecast"){
   $("pay-day").onchange=e=>{paydayDay=e.target.value;$("pay-detail").innerHTML=payDetail(paydayDay);};
   $("pay-stress").onchange=e=>{paydayStress=e.target.checked;render();$("pay-stress").focus({preventScroll:true});};
@@ -315,4 +321,4 @@ $("main").addEventListener("click",ev=>{
  }catch(e){notice(e.message);}
 });
 route();
-if("serviceWorker" in navigator&&(location.protocol==="https:"||["localhost","127.0.0.1"].includes(location.hostname)))navigator.serviceWorker.register("./sw.js").catch(()=>{});
+if(!vault&&"serviceWorker" in navigator&&(location.protocol==="https:"||["localhost","127.0.0.1"].includes(location.hostname)))navigator.serviceWorker.register("./sw.js").catch(()=>{});

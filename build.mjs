@@ -7,3 +7,21 @@ for(const name of ["engine","personal"]){
  const ts=readFileSync(w("./src/"+name+".ts"),"utf8");
  writeFileSync(w("./dist/"+name+".js"),stripTypeScriptTypes(ts).replaceAll('./engine.ts','./engine.js'));
 }
+
+
+const url=process.env.SUPABASE_URL??"", key=process.env.SUPABASE_PUBLISHABLE_KEY??"";
+const origin=process.env.DEBTPILOT_ORIGIN??"";
+const required=process.env.DEBTPILOT_REQUIRE_CONFIG==="true" || process.env.CONTEXT==="production";
+if(required&&(!url||!key||!origin))throw new Error("Production requires SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, and DEBTPILOT_ORIGIN.");
+if(url&&!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(url))throw new Error("Only the exact hosted Supabase HTTPS project URL can be used.");
+if(key&&!/^sb_publishable_[A-Za-z0-9_-]+$/.test(key))throw new Error("Use the Supabase publishable key (never a secret or service-role key).");
+if(origin&&(!/^https:\/\/[a-z0-9][a-z0-9.-]+$/.test(origin)||new URL(origin).origin!==origin))throw new Error("Use the exact HTTPS production origin without a trailing slash.");
+const version=JSON.parse(readFileSync(w("./package.json"),"utf8")).version;
+const commit=(process.env.COMMIT_REF??process.env.GITHUB_SHA??"").match(/^[0-9a-f]{7,64}$/i)?.[0]?.slice(0,10);
+const config={url,key,origin,version:"v"+version+(commit?" · "+commit:"")};
+writeFileSync(w("./dist/deploy-config.js"),"export const deployment = "+JSON.stringify(config)+";\n");
+const {build}=await import("esbuild");
+await build({entryPoints:["dist/cloud-bootstrap.js"], outfile:"dist/cloud-bootstrap.bundle.js", bundle:true,
+ format:"esm", platform:"browser", target:["es2022"], minify:true,
+ external:["./app.js","./engine.js"]});
+writeFileSync(w("./dist/index.html"),readFileSync(w("./dist/index.html"),"utf8").replace("./cloud-bootstrap.js","./cloud-bootstrap.bundle.js"));
