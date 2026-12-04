@@ -24,6 +24,22 @@ export function monthShift(s:string,n:number){
  const original=new Date(d(s));const x=new Date(Date.UTC(original.getUTCFullYear(),original.getUTCMonth()+n+1,0));
  x.setUTCDate(Math.min(x.getUTCDate(),original.getUTCDate()));return x.toISOString().slice(0,10);
 }
+export function scheduledDates(f:Scheduled,start:string,end:string){
+ if(!f.repeat||f.kind!=="salary"||!f.payrollRule||f.payrollRule==="date")return monthlyDue(f.date,start,end,f.repeat);
+ const dates:string[]=[];
+ const month=f.date.slice(0,7)+"-01";
+ for(let i=0;i<400;i++){
+  let date=shift(monthShift(month,i+1),-1);
+  if(f.payrollRule==="last-weekday"){
+   const weekday=new Date(d(date)).getUTCDay();
+   if(weekday===0)date=shift(date,-2);
+   else if(weekday===6)date=shift(date,-1);
+  }
+  if(date>end)break;
+  if(date>=f.date&&date>=start)dates.push(date);
+ }
+ return dates;
+}
 const valid=(xs:{id:string}[])=>xs.length===new Set(xs.map(x=>x.id)).size&&xs.every(x=>typeof x.id==="string"&&x.id.length>0);
 const positive=(s:string)=>{const n=cents(s);if(n===0n)throw new Error("Amount must be above zero.");return n;};
 const kindValues=["salary","confirmed","uncertain","essential","flexible"];
@@ -44,7 +60,7 @@ function assertData(s:Data,today:string){
  if(d(s.baseDate)>d(today))throw new Error("Opening date is in the future.");
  if(d(today)-d(s.baseDate)>3650*DAY)throw new Error("Opening date must be within the last ten years.");
  if(s.loans.length>75||s.entries.length>3000||s.scheduled.length>200||!valid(s.loans)||!valid(s.entries)||!valid(s.scheduled))throw new Error("Invalid or duplicate records, or file is too large.");
- cents(s.opening,true);cents(s.floor);cents(s.buffer);
+ cents(s.opening,true);cents(s.floor);cents(s.buffer);if(s.savingsGoal!==undefined)cents(s.savingsGoal);
  if(!Number.isSafeInteger(s.reserveDays)||s.reserveDays<0||s.reserveDays>60)throw new Error("Dynamic reserve days must be 0 to 60.");
  for(const l of s.loans){
   if(!l.name?.trim()||!["none","monthly","daily","flat","unknown"].includes(l.method)||!Number.isInteger(l.priority)||l.priority<1||l.priority>5)throw new Error("Invalid loan details: "+l.name);
@@ -102,7 +118,7 @@ function validateSettings(o:Settings,today:string){
  if(!["conservative","balanced","accelerated","deadline","recovery"].includes(o.mode)||!["adaptive","avalanche","snowball","manual"].includes(o.strategy)||!["conservative","expected","optimistic"].includes(o.scenario))throw new Error("Invalid plan mode.");
  for(const v of [o.salaryDelay,o.projectDelay])if(!Number.isInteger(v)||v<0||v>180)throw new Error("Delay must be 0–180 days.");
  if(!Number.isInteger(o.reduceFlex)||o.reduceFlex<0||o.reduceFlex>100)throw new Error("Reduction should be 0–100%.");
- cents(o.extraShock);return goal;
+ cents(o.extraShock);if(o.extraTodayLimit!==undefined)cents(o.extraTodayLimit);if(o.adaptiveDailyFlex!==undefined)cents(o.adaptiveDailyFlex);return goal;
 }
 const active=(s:ReturnType<typeof actual>)=>[...s.live.values()].filter(l=>!l.loan.archived||owing(l)>0n);
 function applicableRate(l:Loan,date:string){
@@ -158,19 +174,24 @@ function flowList(s:Data,ss:ReturnType<typeof actual>,today:string,end:string,o:
   const delay=f.kind==="salary"?o.salaryDelay:["confirmed","uncertain"].includes(f.kind)?o.projectDelay:0;
   if(f.kind==="confirmed"&&o.scenario==="conservative")continue;
   if(f.kind==="uncertain"&&o.scenario!=="optimistic")continue;
-  for(const date of monthlyDue(f.date,shift(today,-delay),end,f.repeat)){
+  for(const date of scheduledDates(f,shift(today,-delay),end)){
    const when=shift(date,delay);
    if(when<today||when>end||matched.has(f.id+"|"+date))continue;
    const keep=f.kind==="flexible"&&o.mode==="accelerated"&&o.approveCuts?100-o.reduceFlex:100;
    h.push({id:f.id,kind:f.kind,date:when,name:f.name,amount:cents(f.amount)*BigInt(keep)/100n});
   }
  }
+ const extraFlex=cents(o.adaptiveDailyFlex??"0");
+ if(extraFlex>0n)for(let day=shift(today,1);day<=end;day=shift(day,1)){
+  h.push({id:"adaptive-flex",kind:"flexible",date:day,name:"Estimated unlinked flexible spending",amount:extraFlex});
+ }
  if(cents(o.extraShock)>0n)h.push({id:"shock",kind:"shock",date:shift(today,3),name:"What-if expense",amount:cents(o.extraShock)});
  if(funding>0n)h.push({id:"funding",kind:"funding",date:today,name:"Test opening-cash addition",amount:funding});
  return h;
 }
 type Model=ReturnType<typeof timeline>;
-function timeline(s:Data,today:string,goal:string,end:string,o:Settings,auto:boolean,funding=0n){
+function timeline(s:Data,today:string,goal:string,end:string,o:Settings,auto:boolean,funding=0n,todayOnly=false){
+ const reasons:Record<string,string[]>=Object.create(null);
  const ss=actual(s,today);const loans=active(ss).map(l=>({...l}));const flows=flowList(s,ss,today,end,o,funding);
  const fixedFloor=cents(s.floor), flex=cents(s.buffer);
  const byDate=new Map<string,Flow[]>();
@@ -203,6 +224,8 @@ function timeline(s:Data,today:string,goal:string,end:string,o:Settings,auto:boo
   let low=cash;
   const see=()=>{low=min(cash,low);};
   const thisFlows=byDate.get(date)??[];
+  reasons[date]=[...thisFlows.filter(f=>f.amount>0n&&f.kind!=="funding").map(f=>(["salary","confirmed","uncertain"].includes(f.kind)?"+ ":"− ")+money(f.amount)+" · "+f.name),
+    ...(loanDue.get(date)??[]).filter(l=>!l.paid&&plus(cents(l.loan.minimum)-(posted.get(l.loan.id+"|"+date)??0n))>0n).map(l=>l.loan.name+" · minimum due")];
   for(const f of thisFlows.filter(f=>f.kind==="funding")){cash+=f.amount;low=cash;}
   for(const l of loans){
    interest+=accrue(l,date,today);
@@ -242,9 +265,10 @@ function timeline(s:Data,today:string,goal:string,end:string,o:Settings,auto:boo
   if(date===today&&loans.some(l=>!l.paid)){
    const actualAfterBills=cash-total(receipts.map(f=>f.amount));
    protectedOpening=min(plus(actualAfterBills-floor-realMonthlyCap),capacity());
+   if(o.extraTodayLimit!==undefined)protectedOpening=min(protectedOpening,cents(o.extraTodayLimit));
   }
   const wantsPay=date===today||receipts.length>0||loans.some(l=>l.loan.deadline===date);
-  if(wantsPay&&auto&&o.mode!=="recovery"&&low>=floor&&!issues.some(i=>i.code==="minimum"||i.code==="reserve")){
+  if(wantsPay&&auto&&(!todayOnly||date===today)&&o.mode!=="recovery"&&low>=floor&&!issues.some(i=>i.code==="minimum"||i.code==="reserve")){
    for(const l of loans.filter(l=>!l.paid).sort((a,b)=>rank(a,b,o,date))){
     const usable=date===today?min(capacity(),plus(protectedOpening-extraToday)):capacity();
     if(!usable)break;
@@ -277,7 +301,7 @@ function timeline(s:Data,today:string,goal:string,end:string,o:Settings,auto:boo
  }
  for(const name of missing)issues.push({date:today,code:"terms",name,amount:"0.00"});
  return {open:money(open),starting:money(starting),conditional:money(conditional),minCash:money(minCash),firstBreach,debtFree,targetDebt:money(atGoal),atGoalClosed,
-  totalInterest:money(interest),totalFees:money(fees),safeNow:money(extraToday),points,payments,issues};
+  totalInterest:money(interest),totalFees:money(fees),safeNow:money(extraToday),points,payments,issues,reasons};
 }
 function safe(p:Model,goal?:string){return !p.issues.some(i=>(!goal||i.date<=goal)&&["reserve","minimum","deadline","terms"].includes(i.code));}
 export function plan(s:Data,today:string,o:Settings,withGap=true){
@@ -307,9 +331,13 @@ export function plan(s:Data,today:string,o:Settings,withGap=true){
   months:[...months.values()].map(x=>({...x,amount:money(x.amount),loans:[...x.loans].map(([name,v])=>({name,amount:money(v)}))})),
   alternatives:reports.map(x=>({strategy:x.strategy,date:x.p.debtFree,cost:money(cents(x.p.totalFees)+cents(x.p.totalInterest)),safe:safe(x.p)}))};
 }
+export function cashWindow(s:Data,today:string,end:string,o:Settings,allowExtra=false){
+ if(end<today||end>shift(today,100))throw new Error("Payday view must end within 100 days.");
+ return timeline(s,today,end,end,o,allowExtra,0n,true);
+}
 export function readyOccurrences(s:Data,today:string){
  const a=actual(s,today);
  const seen=new Set(a.eligible.filter(e=>e.scheduledId).map(e=>e.scheduledId+"|"+e.scheduledDate));
- return s.scheduled.filter(e=>!e.canceled).flatMap(e=>monthlyDue(e.date,s.baseDate,today,e.repeat)
+ return s.scheduled.filter(e=>!e.canceled).flatMap(e=>scheduledDates(e,s.baseDate,today)
   .filter(date=>!seen.has(e.id+"|"+date)).map(date=>({ ...e,date}))).sort((a,b)=>by(b.date,a.date)).slice(0,30);
 }

@@ -1,4 +1,5 @@
-import {actual,cents,money,monthShift,plan,readyOccurrences,shift} from "./engine.js";
+import {payday} from "./personal.js";
+import {actual,cashWindow,cents,money,monthShift,plan,readyOccurrences,shift} from "./engine.js";
 const $=s=>document.getElementById(s),today=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Colombo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
 const key="debtpilot-sado-v1",dateFmt=new Intl.DateTimeFormat("en-GB",{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"}),num=new Intl.NumberFormat("en-LK",{maximumFractionDigits:2});
 const fmt=x=>"Rs. "+num.format(Number(x)),fd=s=>s?dateFmt.format(new Date(s+"T00:00:00Z")):"Not found";
@@ -23,7 +24,7 @@ function sample(){
 let localOK=true, data=sample();
 try{const old=localStorage.getItem(key);if(old){const v=JSON.parse(old);actual(v,today);data=v;}}catch{localOK=false;}
 const defaults={goal:3,custom:"",mode:"balanced",strategy:"adaptive",scenario:"conservative",salaryDelay:0,projectDelay:0,reduceFlex:25,extraShock:"0",approveCuts:false};
-let config={...defaults}, view="home", base=null, current=null, financial=null, timer=null, afterSubmit=null;
+let config={...defaults}, view="home", base=null, current=null, payView=null, paydayDay="", paydayStress=false, financial=null, timer=null, afterSubmit=null;
 const TABS=[["home","Home","M3 10 12 3l9 7v10h-6v-6H9v6H3z"],["loans","Loans","m2 8 10-5 10 5-10 5z M2 12l10 5 10-5M2 16l10 5 10-5"],["activity","Activity","M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5"],["forecast","Forecast","M3 18l6-6 4 4 8-10M15 6h6v6"]];
 const kinds={salary:"Fixed salary",confirmed:"Confirmed project",uncertain:"Uncertain income",essential:"Essential expense",flexible:"Flexible expense"};
 const entries={income:"Income received",expense:"Expense paid",payment:"Loan payment",interest:"Lender interest",fee:"Lender fee",reversal:"Reversal"};
@@ -35,9 +36,16 @@ function notice(s){$("toast").textContent=s;clearTimeout(timer);timer=setTimeout
 function save(candidate){actual(candidate,today);data=candidate;try{localStorage.setItem(key,JSON.stringify(data));localOK=true;}catch{localOK=false;notice("Browser storage is unavailable. Download a backup.");}refresh();render();}
 function refresh(){
  financial=actual(data,today);
- const pinned={...config,scenario:"conservative",salaryDelay:0,projectDelay:0,extraShock:"0",approveCuts:false};
+ payView=payday(data,today,config);
+ const policy={extraTodayLimit:payView.limit,adaptiveDailyFlex:payView.trained.daily};
+ const pinned={...config,...policy,scenario:"conservative",salaryDelay:0,projectDelay:0,extraShock:"0",approveCuts:false};
+ const draft={...config,...policy};
  base=plan(data,today,pinned,view==="forecast");
- current=JSON.stringify(config)===JSON.stringify(pinned)?base:plan(data,today,config,view==="forecast");
+ current=JSON.stringify(draft)===JSON.stringify(pinned)?base:plan(data,today,draft,view==="forecast");
+ if(view==="forecast"){
+  payView.recommendation=cashWindow(data,today,payView.end,{...payView.draftSettings,extraTodayLimit:base.safeNow,strategy:base.publishedStrategy},true);
+  savePaydaySnapshot();
+ }
 }
 const diag=$("modal");
 function dialog(title,body,fn,buttons=""){
@@ -58,15 +66,15 @@ const read=(f,n)=>String(f.get(n)??"").trim();
 const moneyField=(f,n,optional=false)=>{const x=read(f,n);return !x&&optional?"":money(cents(x));};
 const btn=(a,t,c="")=>'<button type="button" class="btn '+c+'" data-action="'+h(a)+'">'+h(t)+'</button>';
 const link=(a,t)=>'<button type="button" class="text-btn" data-action="'+h(a)+'">'+h(t)+'</button>';
-function settingsForm(){return '<div class="controls">'+amt("Opening available cash","opening",data.opening)+fld("Opening balance date","baseDate",data.baseDate,"date",'required max="'+today+'"')+amt("Hard cash minimum","floor",data.floor)+amt("Flexible buffer","buffer",data.buffer)+fld("Dynamic reserve days","days",data.reserveDays,"number",'min="0" max="60" required')+'</div><p class="caption">Reserve is the greater of your hard minimum and essential expenses in the next reserve-day window. Raising your goal speed never lowers the hard minimum.</p><p class="caption">Inputs stay in this browser only. Backups are not encrypted. Do not enter bank account numbers or passwords.</p><p class="caption"><a href="https://chatgpt.com/share/6b11e1cc-e46c-83e8-9564-bdfaa5166bed" target="_blank" rel="noopener">Finance research used for this build</a></p>';}
+function settingsForm(){return '<div class="controls">'+amt("Opening available cash","opening",data.opening)+fld("Opening balance date","baseDate",data.baseDate,"date",'required max="'+today+'"')+amt("Hard cash minimum","floor",data.floor)+amt("Flexible buffer","buffer",data.buffer)+amt("Savings target (optional)","savingsGoal",data.savingsGoal??"0")+fld("Dynamic reserve days","days",data.reserveDays,"number",'min="0" max="60" required')+'<label class="check wide"><input type="checkbox" name="learning" '+(data.learning!==false?"checked":"")+'> Learn from my posted activity on this device</label></div><p class="caption">Reserve is the greater of your hard minimum and essential expenses in the next reserve-day window. Raising your goal speed never lowers the hard minimum.</p><p class="caption">Inputs stay in this browser only. Backups are not encrypted. Do not enter bank account numbers or passwords.</p><p class="caption"><a href="https://chatgpt.com/share/6b11e1cc-e46c-83e8-9564-bdfaa5166bed" target="_blank" rel="noopener">Finance research used for this build</a></p>';}
 function showSettings(){
  dialog("Your settings",settingsForm(),f=>{
-  const next={...data,opening:money(cents(read(f,"opening"),true)),baseDate:read(f,"baseDate"),floor:moneyField(f,"floor"),buffer:moneyField(f,"buffer"),reserveDays:Number(read(f,"days"))};
+  const next={...data,opening:money(cents(read(f,"opening"),true)),baseDate:read(f,"baseDate"),floor:moneyField(f,"floor"),buffer:moneyField(f,"buffer"),reserveDays:Number(read(f,"days")),savingsGoal:moneyField(f,"savingsGoal",true)||"0",learning:f.has("learning")};
   save(next);notice("Settings saved.");
  },'<button class="btn" type="button" id="export">Export backup</button><button class="btn" type="button" id="import">Import backup</button><button class="btn" type="button" id="new">Start blank</button>');
  $("export").onclick=()=>{const u=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=u;a.download="debtpilot-backup.json";a.click();setTimeout(()=>URL.revokeObjectURL(u),1500);};
- $("import").onclick=()=>{const pick=document.createElement("input");pick.type="file";pick.accept=".json,application/json";pick.onchange=async()=>{try{const file=pick.files?.[0];if(!file)return;if(file.size>2e6)throw new Error("Backup is too large.");const v=JSON.parse(await file.text());actual(v,today);if(!confirm("Replace this browser's current DebtPilot data with this backup?"))return;save(v);diag.close();notice("Backup imported.");}catch(e){error(e);}};pick.click();};
- $("new").onclick=()=>{if(confirm("Replace this browser’s current plan with a blank one? Export a backup first if you want to keep it.")){save(blank());diag.close();notice("Blank workspace created.");}};
+ $("import").onclick=()=>{const pick=document.createElement("input");pick.type="file";pick.accept=".json,application/json";pick.onchange=async()=>{try{const file=pick.files?.[0];if(!file)return;if(file.size>2e6)throw new Error("Backup is too large.");const v=JSON.parse(await file.text());actual(v,today);if(!confirm("Replace this browser's current DebtPilot data with this backup?"))return;clearPaydaySnapshots();save(v);diag.close();notice("Backup imported.");}catch(e){error(e);}};pick.click();};
+ $("new").onclick=()=>{if(confirm("Replace this browser’s current plan with a blank one? Export a backup first if you want to keep it.")){clearPaydaySnapshots();save(blank());diag.close();notice("Blank workspace created.");}};
 }
 function loanForm(id){
  const existing=data.loans.find(l=>l.id===id), l=existing??loanDefault();
@@ -93,9 +101,9 @@ function loanForm(id){
 }
 function scheduledForm(id){
  const x=data.scheduled.find(e=>e.id===id)??{id:uid(),name:"",kind:"salary",amount:"0",date:today,repeat:false,category:"",canceled:false};
- dialog(id?"Edit scheduled income or bill":"Schedule income or a bill",'<div class="controls">'+fld("Name","name",x.name,"text",'required maxlength="60"')+sel("Type","kind",kinds,x.kind)+amt("Amount (Rs.)","amount",x.amount)+fld("First forecast date","date",x.date,"date","required")+fld("Category","category",x.category,"text",'maxlength="42"')+
+ dialog(id?"Edit scheduled income or bill":"Schedule income or a bill",'<div class="controls">'+fld("Name","name",x.name,"text",'required maxlength="60"')+sel("Type","kind",kinds,x.kind)+amt("Amount (Rs.)","amount",x.amount)+fld("First forecast date","date",x.date,"date","required")+fld("Category","category",x.category,"text",'maxlength="42"')+sel("Repeating salary rule","payrollRule",{"date":"Same day of month (clamped)","month-end":"Last calendar day","last-weekday":"Last Mon–Fri (no holiday adjustment)"},x.payrollRule??"date")+
  '<label class="check"><input type="checkbox" name="repeat" '+(x.repeat?"checked":"")+'> Repeat monthly</label><label class="check wide"><input type="checkbox" name="canceled" '+(x.canceled?"checked":"")+'> Cancel future occurrences</label></div>',f=>{
-  const y={...x,name:read(f,"name"),kind:read(f,"kind"),amount:moneyField(f,"amount"),date:read(f,"date"),category:read(f,"category"),repeat:f.has("repeat"),canceled:f.has("canceled")};
+  const y={...x,name:read(f,"name"),kind:read(f,"kind"),amount:moneyField(f,"amount"),date:read(f,"date"),category:read(f,"category"),repeat:f.has("repeat"),canceled:f.has("canceled"),payrollRule:read(f,"payrollRule")};
   save({...data,scheduled:id?data.scheduled.map(v=>v.id===id?y:v):[...data.scheduled,y]});notice("Schedule saved.");
  });
 }
@@ -105,7 +113,7 @@ function addEntry(pre={}){
  const loanOptions={"":"Choose a loan",...Object.fromEntries(data.loans.filter(x=>!x.archived).map(x=>[x.id,x.name]))};
  const ek={...entries};delete ek.reversal;
  dialog("Record actual activity",'<div class="controls">'+sel("Activity type","kind",ek,pre.kind??"expense")+fld("Date","date",today,"date",'required max="'+today+'"')+fld("Description","name",pre.name??"","text",'required maxlength="70"')+amt("Amount (Rs.)","amount",pre.amount??"")+fld("Category","category",pre.category??"","text",'maxlength="42"')+
- sel("Loan (payments and charges)","loanId",loanOptions,pre.loanId??"")+'<label>Minimum due date (optional)<input name="minimumDate" type="date" value="'+h(pre.minimumDate??"")+'"></label>'+sel("Link to scheduled income or bill","linked",binding,pre.linked??"")+
+ sel("Expense type for learning","spendType",{"":"Unclassified","flexible":"Flexible · e.g. dining, shopping","essential":"Essential"},pre.spendType??"")+sel("Loan (payments and charges)","loanId",loanOptions,pre.loanId??"")+'<label>Minimum due date (optional)<input name="minimumDate" type="date" value="'+h(pre.minimumDate??"")+'"></label>'+sel("Link to scheduled income or bill","linked",binding,pre.linked??"")+
  '</div><p class="caption">Record a payment only after it happens. This form never sends money.</p>',f=>{
   const kind=read(f,"kind"),linked=read(f,"linked");const [scheduledId,scheduledDate]=linked.split("|");
   if(linked&&!["income","expense"].includes(kind))throw new Error("Only an actual receipt or expense can match that schedule.");
@@ -113,7 +121,7 @@ function addEntry(pre={}){
   if(match&&((["salary","confirmed","uncertain"].includes(match.kind))!==(kind==="income")))throw new Error("Choose a matching income or an expense type.");
   const loanId=read(f,"loanId"), minimumDate=read(f,"minimumDate");
   if(minimumDate&&kind!=="payment")throw new Error("Only loan payments can match a minimum.");
-  const e={id:uid(),date:read(f,"date"),kind,name:read(f,"name"),amount:moneyField(f,"amount"),category:read(f,"category"),loanId:loanId||undefined,scheduledId:scheduledId||undefined,scheduledDate:scheduledDate||minimumDate||undefined};
+  const e={id:uid(),date:read(f,"date"),kind,name:read(f,"name"),amount:moneyField(f,"amount"),category:read(f,"category"),spendType:kind==="expense"?(read(f,"spendType")||undefined):undefined,loanId:loanId||undefined,scheduledId:scheduledId||undefined,scheduledDate:scheduledDate||minimumDate||undefined};
   save({...data,entries:[...data.entries,e]});notice("Recorded. The plan was recalculated.");
  });
 }
@@ -135,10 +143,11 @@ function home(){
  const original=data.loans.reduce((a,l)=>a+cents(l.original),0n), pct=original>0n?Math.max(0,Math.min(100,Number((original-open)*100n/original))):0;
  const now=base.points[0], mo=today.slice(0,7);
  const spent=financial.eligible.filter(x=>x.kind==="expense"&&x.date.startsWith(mo)).reduce((a,x)=>a+cents(x.amount),0n);
- const planRows=base.payments.slice(0,5).map(p=>row(p.kind==="required"?"▣":"↗",p.name,fd(p.date)+" · "+p.reason,am(p.amount))).join("");
+ const planRows=base.payments.filter(p=>p.kind==="required"||p.date!==today||cents(base.safeNow)>0n).slice(0,5).map(p=>row(p.kind==="required"?"▣":"↗",p.name,fd(p.date)+" · "+p.reason,am(p.amount))).join("");
  const conflict=base.issues.find(i=>i.code==="reserve"||i.code==="minimum"||i.code==="deadline");
  return '<p class="sample">'+(data.sample?"Sample data · LKR":"My plan · LKR · saved on this device")+(localOK?"":" · storage unavailable")+'</p><section class="hero"><h2>Your debt progress</h2><div class="percent"><strong>'+pct+'%</strong><span>paid</span></div><div class="bar" role="progressbar" aria-label="Estimated debt progress" aria-valuenow="'+pct+'"><i style="width:'+pct+'%"></i></div><div class="hero-facts"><div><span>Outstanding debt</span><strong>'+h(fmt(money(open)))+'</strong></div><div><span>Estimated debt-free</span><strong>'+h(fd(base.feasibleDate))+'</strong></div></div></section>'+
- '<div class="metrics">'+[["Available cash",fmt(base.open)],["Extra safely planned",fmt(base.safeNow)],["Expenses recorded this month",fmt(money(spent))],["Protected cash",fmt(now.reserve)]].map(([a,b])=>'<div class="metric"><span>'+h(a)+'</span><strong>'+h(b)+'</strong></div>').join("")+'</div>'+
+ '<div class="metrics">'+[["Available cash",fmt(base.open)],["Safe extra today",fmt(base.safeNow)],["Expenses recorded this month",fmt(money(spent))],["Protected cash",fmt(now.reserve)]].map(([a,b])=>'<div class="metric"><span>'+h(a)+'</span><strong>'+h(b)+'</strong></div>').join("")+'</div>'+
+  '<p class="caption"><a href="#forecast">Open Payday Forecast</a> · '+(payView.next?'Next scheduled salary: '+h(fd(payView.next.date)):'Set up a salary date')+'</p>'+
  btn("entry","+ Add activity","lime full")+(conflict?'<p class="alert">'+h(conflict.name)+" · "+h(fd(conflict.date))+" · short by "+h(fmt(conflict.amount))+". Review the forecast before adding an extra payment.</p>":"")+
  '<section class="section"><h2>Next payments</h2><p class="caption">Recommendations only. Actual balances change when you record a payment.</p>'+(planRows||'<p class="empty">No upcoming payments found. Check income, loan terms and minimum dates.</p>')+'</section>';
 }
@@ -158,7 +167,7 @@ function activity(){
  const actualRows=[...data.entries].reverse().sort((a,b)=>b.date.localeCompare(a.date)).map(e=>{
   const header=e.date!==prev?'<div class="dayhead">'+h(fd(e.date))+'</div>':"";prev=e.date;
   const voided=financial.reversed.has(e.id), c=e.kind==="expense"?"warm":"";
-  return header+row(e.kind==="income"?"↓":e.kind==="payment"?"▣":e.kind==="expense"?"↑":"·",e.name,entries[e.kind]+(e.category?' · '+e.category:'')+(voided?" · Reversed":""),am(e.amount,e.kind==="income"?"income":""),c)+(!voided&&e.kind!=="reversal"?link("reverse:"+e.id,"Reverse entry"):"");
+  return header+row(e.kind==="income"?"↓":e.kind==="payment"?"▣":e.kind==="expense"?"↑":"·",e.name,entries[e.kind]+(e.category?' · '+e.category:'')+(e.spendType?' · '+e.spendType:'')+(voided?" · Reversed":""),am(e.amount,e.kind==="income"?"income":""),c)+(!voided&&e.kind!=="reversal"?link("reverse:"+e.id,"Reverse entry"):"");
  }).join("");
  const schedules=data.scheduled.map(x=>row(x.kind==="essential"||x.kind==="flexible"?"↑":"↓",x.name,kinds[x.kind]+(x.repeat?" · Monthly":" · One-off")+" · "+fd(x.date)+(x.canceled?" · Canceled":""),am(x.amount))+
  link("schedule:"+x.id,"Edit schedule")).join("");
@@ -182,6 +191,69 @@ function chart(points,type,goal){
  const ps=path(values), fill=ps+" L "+x(last)+",131 L 42,131 Z";
  return '<svg viewBox="0 0 350 157" role="img" aria-label="'+(type==="low"?"Lowest projected cash and protected reserve":"Projected outstanding debt")+'" class="chart">'+grid+'<path class="area" d="'+fill+'"/><path class="curve" d="'+ps+'"/>'+(type==="low"?'<path class="floor" d="'+path(floor)+'"/>':'')+labels+'</svg>';
 }
+const snapshotId="debtpilot-payday-snapshot-v1";
+const clearPaydaySnapshots=()=>{try{localStorage.removeItem(snapshotId);}catch{}};
+const readSnapshots=()=>{try{const a=JSON.parse(localStorage.getItem(snapshotId)||"[]");return Array.isArray(a)?a.filter(q=>q&&typeof q.date==="string"&&typeof q.payday==="string"&&typeof q.currentLow==="string"&&typeof q.extra==="string"):[];}catch{return [];}};
+function savePaydaySnapshot(){
+ if(data.sample||!payView.next)return;
+ try{
+  const prior=readSnapshots();
+  if(prior.some(x=>x.date===today))return;
+  localStorage.setItem(snapshotId,JSON.stringify([...prior,{date:today,payday:payView.next.date,currentLow:payView.current.points.at(-1).low,extra:base.safeNow}].slice(-90)));
+ }catch{}
+}
+const paydayPoint=(q,d)=>q.points.find(x=>x.date===d);
+function payDetail(day){
+ const {current,recommendation,reserveGuard}=payView;
+ const c=paydayPoint(current,day), r=paydayPoint(recommendation,day), s=paydayPoint(reserveGuard,day);
+ const stressOnly=paydayStress&&!c;
+ const items=[...new Set(stressOnly?(reserveGuard.reasons[day]||[]):[...(current.reasons[day]||[]),...(recommendation.reasons[day]||[])])];
+ const balances=[c&&"Current low "+fmt(c.low),r&&"Draft low "+fmt(r.low),s&&paydayStress&&"Stress low "+fmt(s.low)].filter(Boolean);
+ return '<p>'+h(balances.join(" · "))+'</p>'+(items.length?'<ul>'+items.map(x=>'<li>'+h(x)+'</li>').join("")+'</ul>':'<p>No dated income or obligations in this view.</p>');
+}
+function paydayChart(v){
+ const from=v.history[0].date, end=paydayStress?v.stressEnd:v.end;
+ const day=(s)=>Date.parse(s+"T00:00:00Z")/86400000, span=Math.max(1,day(end)-day(from));
+ const assets=[
+  [v.history.map(p=>[p.date,Number(p.cash)]),"actual"],
+  [[[today,Number(v.current.open)],...v.current.points.flatMap(p=>[[p.date,Number(p.low)],[p.date,Number(p.cash)]])],"current"],
+  [[[today,Number(v.recommendation.open)],...v.recommendation.points.flatMap(p=>[[p.date,Number(p.low)],[p.date,Number(p.cash)]])],"recommended"],
+  [v.current.points.map(p=>[p.date,Number(p.reserve)]),"reserve"],
+ ];
+ if(paydayStress)assets.push([[[today,Number(v.reserveGuard.open)],...v.reserveGuard.points.flatMap(p=>[[p.date,Number(p.low)],[p.date,Number(p.cash)]])],"stress"]);
+ const values=assets.flatMap(([xs])=>xs.map(x=>x[1])), low=Math.min(0,...values),high=Math.max(1,...values);
+ const X=s=>51+(day(s)-day(from))*293/span, Y=n=>137-(n-low)/(high-low)*110;
+ const path=xs=>xs.map(([d,n],i)=>(i?'H':'M')+X(d).toFixed(1)+(i?'V':',')+Y(n).toFixed(1)).join(' ');
+ const labels=[0,1,2,3].map(j=>{const n=low+(high-low)*j/3;const yy=Y(n).toFixed(1);return '<line class="grid" x1="51" y1="'+yy+'" x2="344" y2="'+yy+'"/><text x="47" y="'+(Number(yy)+3)+'" text-anchor="end">'+h(new Intl.NumberFormat("en",{notation:"compact",maximumFractionDigits:1}).format(n))+'</text>';}).join("");
+ const marker=(date,name)=>'<line class="pay-marker" x1="'+X(date)+'" x2="'+X(date)+'" y1="25" y2="137"/><text x="'+Math.min(340,Math.max(55,X(date)))+'" y="'+(date===today?12:23)+'" text-anchor="'+(X(date)>310?'end':'middle')+'">'+name+'</text>';
+ return '<svg viewBox="0 0 350 160" role="img" aria-label="Daily cash balance: posted actuals, current path, recommended draft, and cash floor'+(paydayStress?', with a stress scenario':'')+'" class="chart payday-chart">'+labels+assets.map(([xs,cls])=>'<path class="pay-'+cls+'" d="'+path(xs)+'"/>').join("")+marker(today,"Today")+(v.next?marker(v.next.date,"Payday"):"")+
+ '<text x="51" y="153">'+h(fd(from))+'</text><text x="344" y="153" text-anchor="end">'+h(fd(end))+'</text></svg>';
+}
+function renderPayday(){
+ const v=payView,t=v.trained, now=v.safetyIssue;
+ const all=(paydayStress?v.reserveGuard:v.current).points, dates=all.map(p=>p.date);
+ const first=v.current.issues.find(i=>i.code==="reserve"||i.code==="minimum"||i.code==="deadline");
+ const day=dates.includes(paydayDay)?paydayDay:(first?.date||v.next?.date||v.end);
+ paydayDay=day;
+ const recent=data.sample?undefined:readSnapshots().filter(x=>x.date!==today).at(-1);
+ const nextAction=!v.next?"Schedule a fixed salary to check the next payday. Extra payments stay at zero until then.":
+  now?"Hold extra payments. "+now.name+" falls short by "+fmt(now.amount)+" on "+fd(now.date)+" in the stress test.":
+  cents(base.safeNow)>0n?"The plan found up to "+fmt(base.safeNow)+" for extra repayments today. Review the loan and lender terms first.":
+  "No extra payment is recommended today. Keep cash available for essentials and loan minimums.";
+ const model=!t.enabled?"Off":data.sample?"Sample data excluded":t.active?"Learning from your posted activity":"Collecting activity · conservative fallback";
+ return '<section class="section payday" id="payday"><div class="pay-header"><div><h2>Payday Forecast</h2><p class="caption">'+(v.next?h(v.next.name)+' · '+h(fmt(v.next.amount))+' · '+h(fd(v.next.date)):'No upcoming salary in the next 60 days')+'</p></div><label class="check pay-toggle"><input type="checkbox" id="pay-stress" '+(paydayStress?'checked':'')+'> Stress test</label></div>'+
+ '<div class="pay-legend"><span class="l-actual">Actual</span><span class="l-current">Current path</span><span class="l-recommended">Recommended draft</span><span class="l-reserve">Safe zone floor</span>'+(paydayStress?'<span class="l-stress">Stress</span>':'')+'</div>'+paydayChart(v)+
+ '<div class="metrics"><div class="metric"><span>Safe extra today</span><strong>'+h(fmt(base.safeNow))+'</strong></div><div class="metric"><span>Current low on payday'+(!v.next?' horizon':'')+'</span><strong>'+h(fmt(v.current.points.at(-1).low))+'</strong></div>'+
+ '<div class="metric"><span>First current-path risk</span><strong>'+h(fd(first?.date))+'</strong></div><div class="metric"><span>Savings target (not the cash floor)</span><strong>'+(cents(data.savingsGoal||"0")?h(fmt(data.savingsGoal)):"Not set")+'</strong></div></div>'+
+ '<p class="'+(now?"alert":"good")+'"><strong>Next action</strong> · '+h(nextAction)+'</p>'+
+ '<p class="caption">Draft tests a '+h(config.reduceFlex)+'% cut to flexible spending. No project money is spendable before it posts. Stress assumes no draft cuts, delays salary by '+h(v.draftDelay)+' days, and uses the larger of your buffer, entered shock, or learned spending swing. Same-day bills are assumed to clear before unposted income.</p>'+
+ '<label class="pay-select">Inspect a date<select id="pay-day">'+dates.map(x=>'<option value="'+h(x)+'" '+(x===day?'selected':'')+'>'+h(fd(x))+'</option>').join("")+'</select></label><div id="pay-detail" class="pay-detail">'+payDetail(day)+'</div>'+
+ '<details class="detail"><summary>Personal model · '+h(model)+'</summary><p class="caption">'+h(t.observedWeeks)+' logged weeks · '+h(t.days)+' flexible-spending days · '+h(t.salaryReports)+' linked salary receipts. It recalculates when you log or reverse activity. Flexible estimates start after 3 finished logged weeks and 8 logged days; salary-delay estimates start after 3 linked receipts. Unlogged days are not treated as observed zero-spend days.</p>'+
+ (t.active?'<p class="caption">Typical unlinked flexible spend: '+h(fmt(t.weekly))+' per logged week. Learned stress uplift: '+h(fmt(t.shock))+'. These are estimates from what you log, not guarantees.</p>':'')+
+ '<p class="caption">For spending, choose Flexible or Essential when recording an expense. Link salary deposits to their scheduled occurrence so the model can learn timing. The model cannot lower the cash floor, skip essentials or skip minimums. Turn learning off in Settings.</p></details>'+
+ (recent?'<p class="caption">Previous forecast saved '+h(fd(recent.date))+': estimated '+h(fmt(recent.currentLow))+' low on '+h(fd(recent.payday))+' · suggested extra '+h(fmt(recent.extra))+'.</p>':'')+'</section>';
+}
+
 function forecast(){
  const q=current, conditional=config.scenario!=="conservative";
  const budget=conditional?"Conditional forecast. Unreceived project income is never safe to spend today.":"Conservative income includes fixed salary only; posted receipts are already in your cash.";
@@ -192,7 +264,7 @@ function forecast(){
  const notable=q.issues.filter((x,i,arr)=>x.code!=="reserve"||arr.findIndex(y=>y.code==="reserve")===i).slice(0,7);
  let alerts=notable.map(x=>'<p class="alert">'+h(x.code==="terms"?"Unverified loan terms":x.code==="minimum"?"Required payment shortfall":x.code==="deadline"?"Hard deadline missed":"Reserve shortfall")+' · '+h(x.name)+' · '+h(fd(x.date))+(x.code==="terms"?"":" · "+h(fmt(x.amount)))+'</p>').join("");
  const compare=config.salaryDelay||config.projectDelay||cents(config.extraShock)||config.scenario!=="conservative"||config.approveCuts;
- return head("Forecast","See how you could become debt-free, without spending the reserve.")+
+ return head("Forecast","See how you could become debt-free, without spending the reserve.")+renderPayday()+
  '<section class="section"><h2>Target timeline</h2><div class="choice">'+options+'</div><div class="controls section">'+fld("1–36 months","goal-input",config.goal,"number",'min="1" max="36"')+
  fld("Or custom target date","target-input",config.custom,"date",'min="'+today+'" max="'+monthShift(today,36)+'"')+
  sel("Repayment mode","planning-mode",{conservative:"Conservative",balanced:"Balanced",accelerated:"Accelerated",deadline:"Target deadline",recovery:"Recovery · stop extras"},config.mode)+
@@ -213,6 +285,8 @@ function render(){
  $("nav").innerHTML=TABS.map(([id,t,icon])=>'<a href="#'+id+'" '+(id===view?'aria-current="page"':'')+'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="'+icon+'"/></svg>'+t+'</a>').join("");
  $("main").innerHTML=({home,loans,activity,forecast}[view])()+'<p class="footer">Browser-local workspace · estimates only · no bank connection or automatic payments.</p>';
  if(view==="forecast"){
+  $("pay-day").onchange=e=>{paydayDay=e.target.value;$("pay-detail").innerHTML=payDetail(paydayDay);};
+  $("pay-stress").onchange=e=>{paydayStress=e.target.checked;render();$("pay-stress").focus({preventScroll:true});};
   const f=$("what-form");f.onsubmit=ev=>{ev.preventDefault();try{const v=new FormData(f);applyConfig({salaryDelay:Number(read(v,"salaryDelay")),projectDelay:Number(read(v,"projectDelay")),reduceFlex:Number(read(v,"reduceFlex")),extraShock:moneyField(v,"extraShock"),approveCuts:v.has("approveCuts")});$("what-form").parentElement.open=true;}catch(e){notice(e.message);}};
   for(const [n,k,number] of [["goal-input","goal",true],["target-input","custom",false],["planning-mode","mode",false],["strategy","strategy",false]]){
    document.querySelector('[name="'+n+'"]').onchange=e=>{try{applyConfig({...(k==="goal"?{custom:""}:{}),[k]:number?Number(e.target.value):e.target.value});}catch(x){notice(x.message);render();}};
