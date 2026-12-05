@@ -10,7 +10,7 @@ for(const name of ["engine","personal"]){
 
 
 const url=process.env.SUPABASE_URL??"", key=process.env.SUPABASE_PUBLISHABLE_KEY??"";
-const origin=process.env.DEBTPILOT_ORIGIN??"";
+const origin=(process.env.DEBTPILOT_ORIGIN||(process.env.CONTEXT==="production" ? process.env.URL : "")||"").replace(/\/$/,"");
 const required=process.env.DEBTPILOT_REQUIRE_CONFIG==="true" || process.env.CONTEXT==="production";
 if(required&&(!url||!key||!origin))throw new Error("Production requires SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, and DEBTPILOT_ORIGIN.");
 if(url&&!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(url))throw new Error("Only the exact hosted Supabase HTTPS project URL can be used.");
@@ -25,3 +25,22 @@ await build({entryPoints:["dist/cloud-bootstrap.js"], outfile:"dist/cloud-bootst
  format:"esm", platform:"browser", target:["es2022"], minify:true,
  external:["./app.js","./engine.js"]});
 writeFileSync(w("./dist/index.html"),readFileSync(w("./dist/index.html"),"utf8").replace("./cloud-bootstrap.js","./cloud-bootstrap.bundle.js"));
+
+// Keep cloud configuration and CSP in one build, for both Git and manual Netlify releases.
+const headers=`/*
+  X-Content-Type-Options: nosniff
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'${url?" "+url:""}; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  X-Robots-Tag: noindex, nofollow
+/
+  Cache-Control: no-cache, max-age=0, must-revalidate
+/index.html
+  Cache-Control: no-cache, max-age=0, must-revalidate
+/*.js
+  Cache-Control: public, max-age=0, must-revalidate
+/app.css
+  Cache-Control: public, max-age=0, must-revalidate
+`;
+writeFileSync(w("./dist/_headers"),headers);
