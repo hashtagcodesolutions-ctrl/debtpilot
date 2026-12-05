@@ -226,7 +226,7 @@ function row(icon,title,sub,amount,cl=""){
  return '<div class="row"><span class="tile '+cl+'" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="'+(rowIcon[icon]||rowIcon["·"])+'"/></svg>'+'</span><div><strong>'+h(title)+'</strong><small>'+h(sub)+'</small></div>'+amount+'</div>';
 }
 const am=(v,c="")=>'<strong class="amount '+c+'">'+h(fmt(v))+'</strong>';
-const head=(t,p)=>'<section class="intro"><h1>'+t+'</h1><p>'+p+'</p></section>';
+const head=(t,p)=>'<section class="intro"><p class="eyebrow">DebtPilot workspace</p><h1>'+t+'</h1><p>'+p+'</p></section>';
 const quickEntry=()=>'<section class="quick-entry" aria-label="Quick entry"><h2>Quick entry</h2><div class="quick-actions">'+btn("entry:expense","＋ Expense","primary")+btn("entry:income","＋ Income")+btn("entry:payment","＋ Payment")+'</div></section>';
 function home(){
  const open=[...financial.live.values()].reduce((a,x)=>a+x.p+x.i+x.f,0n);
@@ -235,16 +235,21 @@ function home(){
  const spent=financial.eligible.filter(x=>x.kind==="expense"&&x.date.startsWith(mo)).reduce((a,x)=>a+cents(x.amount),0n);
  const planRows=base.payments.filter(p=>p.kind==="required"||p.date!==today||cents(base.safeNow)>0n).slice(0,5).map(p=>row(p.kind==="required"?"▣":"↗",p.name,fd(p.date)+" · "+p.reason,am(p.amount))).join("");
  const conflict=base.issues.find(i=>i.code==="reserve"||i.code==="minimum"||i.code==="deadline");
- return quickEntry()+'<p class="sample">'+(data.sample?"Sample data · LKR":vault?"My plan · LKR · saved to your account":"My plan · LKR · saved on this device")+(localOK?"":" · storage unavailable")+'</p><section class="hero"><h2>Your debt progress</h2><div class="percent"><strong>'+pct+'%</strong><span>paid</span></div><div class="bar" role="progressbar" aria-label="Estimated debt progress" aria-valuenow="'+pct+'"><i style="width:'+pct+'%"></i></div><div class="hero-facts"><div><span>Outstanding debt</span><strong>'+h(fmt(money(open)))+'</strong></div><div><span>Estimated debt-free</span><strong>'+h(fd(base.feasibleDate))+'</strong></div></div></section>'+
- '<div class="metrics">'+[["Available cash",fmt(base.open)],["Safe extra today",fmt(base.safeNow)],["Expenses recorded this month",fmt(money(spent))],["Protected cash",fmt(now.reserve)]].map(([a,b])=>'<div class="metric"><span>'+h(a)+'</span><strong>'+h(b)+'</strong></div>').join("")+'</div>'+
-  '<p class="caption"><a href="#forecast">Open Payday Forecast</a> · '+(payView.next?'Next scheduled salary: '+h(fd(payView.next.date)):'Set up a salary date')+'</p>'+
+ const label=data.sample?"Fictional demo · LKR":vault?"Private account · LKR":"This browser · LKR";
+ return '<section class="intro dashboard-intro"><p class="eyebrow">Cash flow overview</p><h1>Your money plan</h1><p>Keep cash for what’s due, then see what you can safely repay.</p></section>'+
+ '<div class="dashboard-grid"><section class="hero debt-hero"><div class="debt-copy"><p class="eyebrow">'+h(label)+(localOK?"":" · storage unavailable")+'</p><h2>Debt progress</h2><div class="hero-facts"><div><span>Outstanding debt</span><strong>'+h(fmt(money(open)))+'</strong></div><div><span>Estimated debt-free</span><strong>'+h(base.feasibleDate?fd(base.feasibleDate):"Not yet projected")+'</strong></div></div></div>'+
+ '<div class="payoff-ring" role="progressbar" aria-label="Estimated debt progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+pct+'"><svg viewBox="0 0 112 112" aria-hidden="true"><defs><linearGradient id="debt-ring" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#ffc2f8"/><stop offset="1" stop-color="#a069ff"/></linearGradient></defs><circle class="ring-track" cx="56" cy="56" r="47"/>'+(pct?'<circle class="ring-value" cx="56" cy="56" r="47" pathLength="100" stroke-dasharray="'+pct+' 100"/>':'')+'</svg><div><strong>'+pct+'%</strong><span>paid off</span></div></div></section>'+
+ '<section class="cash-summary" aria-label="Cash available and safe extra"><div><p class="eyebrow">Available cash</p><div class="cash-total">'+h(fmt(base.open))+'</div><p class="caption">Safe extra today <strong>'+h(fmt(base.safeNow))+'</strong></p></div><button class="orb-action" type="button" data-action="entry:expense" aria-label="Record expense"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></section></div>'+
+ quickEntry()+
+ '<div class="metrics home-metrics">'+[["Expenses recorded this month",fmt(money(spent))],["Protected cash",fmt(now.reserve)]].map(([a,b])=>'<div class="metric"><span>'+h(a)+'</span><strong>'+h(b)+'</strong></div>').join("")+'</div>'+
+ '<div class="payday-link"><p>'+ (payView.next?'Next scheduled salary: <strong>'+h(fd(payView.next.date))+'</strong>':'Set up a salary date to forecast payday.')+'</p><a class="btn" href="#forecast">Open Payday Forecast <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M9 6h9v9"/></svg></a></div>'+
  (conflict?'<p class="alert">'+h(conflict.name)+" · "+h(fd(conflict.date))+" · short by "+h(fmt(conflict.amount))+". Review the forecast before adding an extra payment.</p>":"")+
  '<section class="section"><h2>Next payments</h2><p class="caption">Recommendations only. Actual balances change when you record a payment.</p>'+(planRows||'<p class="empty">No upcoming payments found. Check income, loan terms and minimum dates.</p>')+'</section>';
 }
 function loans(){
  const rows=[...financial.live.values()].sort((a,b)=>Number(!!a.loan.archived)-Number(!!b.loan.archived)).map(x=>{
   const l=x.loan, outstanding=x.p+x.i+x.f;
-  return '<details class="detail"><summary>'+h(l.name)+' · '+h(fmt(money(outstanding)))+(l.archived?' · Archived':'')+'</summary>'+
+  return '<details class="detail loan-card"><summary><span class="loan-label">'+h(l.name)+(l.archived?' <small>Archived</small>':'')+'</span><span class="loan-total">'+h(fmt(money(outstanding)))+'</span></summary>'+
    '<p class="caption">'+h(l.type)+' · '+h(method[l.method])+' · Personal priority '+l.priority+(l.reason?' · '+h(l.reason):'')+'</p>'+
    '<p class="caption">Principal '+h(fmt(money(x.p)))+' · Interest '+h(fmt(money(x.i)))+' · Fees '+h(fmt(money(x.f)))+'</p>'+
    '<p class="caption">Minimum '+h(fmt(l.minimum))+(l.due?' · first due '+h(fd(l.due)):'')+(l.deadline?' · hard deadline '+h(fd(l.deadline)):'')+'</p><div class="actions">'+
@@ -382,7 +387,8 @@ function switchDemo(id){
  refresh();render();
 }
 function render(){
- $("nav").innerHTML=TABS.map(([id,t,icon])=>'<a href="#'+id+'" '+(id===view?'aria-current="page"':'')+'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="'+icon+'"/></svg>'+t+'</a>').join("");
+ $("product").dataset.view=view;
+ $("nav").innerHTML=TABS.map(([id,t,icon])=>'<a href="#'+id+'" '+(id===view?'aria-current="page"':'')+'><span class="nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="'+icon+'"/></svg></span><span>'+t+'</span></a>').join("");
  $("main").innerHTML=(demoOnly?demoBanner():"")+({home,loans,activity,forecast}[view])()+'<p class="footer">'+(demoOnly?'Demo data only':vault?'Private signed-in workspace':'Browser-local workspace')+' · estimates only · no bank connection or automatic payments. · '+h($("release-version").textContent)+'</p>';
  if(demoOnly)$("demo-scenario").onchange=e=>{try{switchDemo(e.target.value);$("demo-scenario").focus({preventScroll:true});}catch(err){notice(err.message);}};
 
