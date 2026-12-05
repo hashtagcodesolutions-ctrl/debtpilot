@@ -1,6 +1,7 @@
 import {payday} from "./personal.js";
 import {actual,cashWindow,cents,money,monthShift,plan,readyOccurrences,shift} from "./engine.js";
 const $=s=>document.getElementById(s),today=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Colombo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+const demoOnly=window.releaseDemoMode===true;
 const key="debtpilot-sado-v1",dateFmt=new Intl.DateTimeFormat("en-GB",{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"}),num=new Intl.NumberFormat("en-LK",{maximumFractionDigits:2});
 const fmt=x=>"Rs. "+num.format(Number(x)),fd=s=>s?dateFmt.format(new Date(s+"T00:00:00Z")):"Not found";
 const h=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -21,9 +22,31 @@ function sample(){
  data.entries=[{id:"demo-food",date:shift(today,-3),kind:"expense",name:"Groceries",amount:"5300",category:"Food"},{id:"demo-transport",date:shift(today,-1),kind:"expense",name:"Transport",amount:"2200",category:"Travel"}];
  return data;
 }
+const demoCases={overview:"Mixed loans and cash flow",tight:"Cash shortfall before payday",freelance:"Delayed project income",paid:"Loans paid off",noSalary:"No upcoming salary"};
+function demoData(preview){
+ const d=sample();
+ d.savingsGoal="50000";
+ d.loans.push(
+  {...loanDefault(),id:"demo-card",name:"Sample credit card",type:"Credit card",original:"70000",principal:"42000",interest:"1500",fees:"400",method:"daily",rate:"22",minimum:"4000",due:shift(today,10),lateFee:"500"},
+  {...loanDefault(),id:"demo-lease",name:"Sample lease",type:"Lease",original:"60000",principal:"30000",method:"flat",minimum:"2800",due:shift(today,17),quote:"32000",quoteDate:shift(today,40),earlyFee:"200",partial:false},
+  {...loanDefault(),id:"demo-settled",name:"Settled sample loan",original:"15000",principal:"0",archived:true}
+ );
+ d.entries.push(
+  {id:"demo-receipt",date:shift(today,-2),kind:"income",name:"Received sample project",amount:"23000",category:"Projects"},
+  {id:"demo-payment",date:shift(today,-1),kind:"payment",name:"Sample loan repayment",amount:"5500",loanId:"loan-a"},
+  {id:"demo-duplicate",date:shift(today,-3),kind:"expense",name:"Duplicate purchase example",amount:"900",category:"Lifestyle",spendType:"flexible"},
+  {id:"demo-undo",date:shift(today,-1),kind:"reversal",name:"Reversed duplicate purchase",amount:"900",reversalOf:"demo-duplicate"}
+ );
+ d.scheduled.push({id:"demo-due",name:"Unposted sample cash receipt",kind:"confirmed",amount:"8000",date:today,repeat:false,canceled:false,category:"Projects"});
+ if(preview==="tight"){d.opening="10000";d.floor="45000";d.buffer="17000";d.scheduled=d.scheduled.map(x=>x.kind==="essential"?{...x,date:shift(today,2)}:x);}
+ if(preview==="freelance"){d.opening="38000";d.scheduled=d.scheduled.map(x=>x.kind==="confirmed"?{...x,kind:"uncertain",date:shift(today,42),amount:"95000"}:x);}
+ if(preview==="paid"){d.loans=d.loans.map(x=>({...x,principal:"0",interest:"0",fees:"0",archived:true}));d.entries=d.entries.filter(e=>e.kind!=="payment");}
+ if(preview==="noSalary")d.scheduled=d.scheduled.filter(x=>x.kind!=="salary");
+ return d;
+}
 const vault=window.releaseVault;
-let localOK=true,saving=false, data=vault?(vault.initial??blank()):sample();
-try{const old=vault?null:localStorage.getItem(key);if(old){const v=JSON.parse(old);actual(v,today);data=v;}}catch{localOK=false;}
+let localOK=true,saving=false, demoCase="overview", data=vault?(vault.initial??blank()):demoOnly?demoData(demoCase):sample();
+try{const old=vault||demoOnly?null:localStorage.getItem(key);if(old){const v=JSON.parse(old);actual(v,today);data=v;}}catch{localOK=false;}
 const defaults={goal:3,custom:"",mode:"balanced",strategy:"adaptive",scenario:"conservative",salaryDelay:0,projectDelay:0,reduceFlex:25,extraShock:"0",approveCuts:false};
 let config={...defaults}, view="home", base=null, current=null, payView=null, paydayDay="", paydayStress=false, financial=null, timer=null, afterSubmit=null;
 const TABS=[["home","Home","M3 10 12 3l9 7v10h-6v-6H9v6H3z"],["loans","Loans","m2 8 10-5 10 5-10 5z M2 12l10 5 10-5M2 16l10 5 10-5"],["activity","Activity","M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5"],["forecast","Forecast","M3 18l6-6 4 4 8-10M15 6h6v6"]];
@@ -37,6 +60,7 @@ function notice(s){$("toast").textContent=s;clearTimeout(timer);timer=setTimeout
 async function save(candidate){
  actual(candidate,today);
  if(vault){candidate={...candidate,sample:false};await vault.save(candidate);}
+ else if(demoOnly){candidate={...candidate,sample:true};}
  else try{localStorage.setItem(key,JSON.stringify(candidate));localOK=true;}catch{localOK=false;notice("Browser storage is unavailable. Download a backup.");}
  data=candidate;refresh();render();
 }
@@ -102,7 +126,7 @@ function settingsForm(){
  '</div><p class="caption">Your reserve protects your cash minimum or the essential expenses due within this window, whichever is higher.</p></section>'+
  '<section class="setting-block"><h3>Personal forecasts</h3><label class="check"><input type="checkbox" name="learning" '+(data.learning!==false?"checked":"")+'> Learn from my recorded activity</label><p class="caption">The personal model runs in this browser.</p></section>'+
  '<details class="detail backup-options"><summary>Backups and workspace</summary><p class="caption">'+
- (vault?"Your ledger syncs to your private account.":"Your ledger is saved in this browser.")+
+ (demoOnly?"Demo changes are temporary and never reach your account.":vault?"Your ledger syncs to your private account.":"Your ledger is saved in this browser.")+
  ' Backups are not encrypted. Keep them private.</p><div class="actions"><button class="btn" type="button" id="export">Export backup</button><button class="btn" type="button" id="import">Import backup</button></div>'+
  '<button class="text-btn danger-action" type="button" id="new">Start blank</button></details><p class="caption"><a href="https://chatgpt.com/share/6b11e1cc-e46c-83e8-9564-bdfaa5166bed" target="_blank" rel="noopener">Forecast research</a></p>';
 }
@@ -112,6 +136,11 @@ function showSettings(){
   await save(next);notice("Settings saved.");
  },"","Save settings");
  $("export").onclick=()=>{const u=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=u;a.download="debtpilot-backup.json";a.click();setTimeout(()=>URL.revokeObjectURL(u),1500);};
+ if(demoOnly){
+  $("import").disabled=true;$("import").title="Backup import is unavailable in the demo.";
+  $("new").textContent="Reset demo";$("new").onclick=()=>{try{switchDemo(demoCase);diag.close();notice("Demo reset.");}catch(e){error(e);}};
+  return;
+ }
  $("import").onclick=()=>{const pick=document.createElement("input");pick.type="file";pick.accept=".json,application/json";pick.onchange=async()=>{try{const file=pick.files?.[0];if(!file)return;if(file.size>2e6)throw new Error("Backup is too large.");const v=JSON.parse(await file.text());actual(v,today);if(!confirm(vault?"Replace the ledger in your DebtPilot account with this backup?":"Replace the ledger in this browser with this backup?"))return;clearPaydaySnapshots();await save(v);diag.close();notice("Backup imported.");}catch(e){error(e);}};pick.click();};
  $("new").onclick=async()=>{try{if(confirm(vault?"Erase the ledger in your DebtPilot account and start blank? Export a backup first.":"Erase the ledger in this browser and start blank? Export a backup first.")){clearPaydaySnapshots();await save(blank());diag.close();notice("Blank workspace created.");}}catch(e){error(e);}};
 }
@@ -253,9 +282,10 @@ function chart(points,type,goal){
  return '<svg viewBox="0 0 350 157" role="img" aria-label="'+(type==="low"?"Lowest projected cash and protected reserve":"Projected outstanding debt")+'" class="chart">'+grid+'<path class="area" d="'+fill+'"/><path class="curve" d="'+ps+'"/>'+(type==="low"?'<path class="floor" d="'+path(floor)+'"/>':'')+labels+'</svg>';
 }
 const snapshotId="debtpilot-payday-snapshot-v1";
-const clearPaydaySnapshots=()=>{try{localStorage.removeItem(snapshotId);}catch{}};
-const readSnapshots=()=>{try{const a=JSON.parse(localStorage.getItem(snapshotId)||"[]");return Array.isArray(a)?a.filter(q=>q&&typeof q.date==="string"&&typeof q.payday==="string"&&typeof q.currentLow==="string"&&typeof q.extra==="string"):[];}catch{return [];}};
+const clearPaydaySnapshots=()=>{if(demoOnly)return;try{localStorage.removeItem(snapshotId);}catch{}};
+const readSnapshots=()=>{if(demoOnly)return [];try{const a=JSON.parse(localStorage.getItem(snapshotId)||"[]");return Array.isArray(a)?a.filter(q=>q&&typeof q.date==="string"&&typeof q.payday==="string"&&typeof q.currentLow==="string"&&typeof q.extra==="string"):[];}catch{return [];}};
 function savePaydaySnapshot(){
+ if(demoOnly)return;
  if(vault||data.sample||!payView.next)return;
  try{
   const prior=readSnapshots();
@@ -342,9 +372,20 @@ function forecast(){
  '<section class="section"><h2>Strategy comparison</h2><table class="smalltable"><thead><tr><th>Strategy</th><th>Projected payoff</th><th>Interest + fees</th></tr></thead><tbody>'+
  q.alternatives.map(a=>'<tr class="'+(a.strategy===q.publishedStrategy?"highlight":"")+'"><td>'+h(a.strategy)+'</td><td>'+h(a.safe?fd(a.date):"Not safe")+'</td><td>'+h(fmt(a.cost))+'</td></tr>').join("")+'</tbody></table><p class="caption">Bounded rule-based comparison. It does not prove every possible plan infeasible.</p></section>';
 }
+const demoBanner=()=>'<section class="demo-mode" aria-label="Demo controls"><p><strong>Demo mode · Sign-in paused</strong><br>Fictional data only. Edits reset when you reload or switch scenarios.</p>'+
+ '<label>Demo scenario<select id="demo-scenario">'+opts(demoCases,demoCase)+'</select></label></section>';
+function switchDemo(id){
+ if(!Object.hasOwn(demoCases,id))return;
+ const next=demoData(id);
+ actual(next,today);
+ demoCase=id;data=next;config={...defaults};paydayDay="";paydayStress=false;
+ refresh();render();
+}
 function render(){
  $("nav").innerHTML=TABS.map(([id,t,icon])=>'<a href="#'+id+'" '+(id===view?'aria-current="page"':'')+'><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="'+icon+'"/></svg>'+t+'</a>').join("");
- $("main").innerHTML=({home,loans,activity,forecast}[view])()+'<p class="footer">'+(vault?'Private signed-in workspace':'Browser-local workspace')+' · estimates only · no bank connection or automatic payments. · '+h($("release-version").textContent)+'</p>';
+ $("main").innerHTML=(demoOnly?demoBanner():"")+({home,loans,activity,forecast}[view])()+'<p class="footer">'+(demoOnly?'Demo data only':vault?'Private signed-in workspace':'Browser-local workspace')+' · estimates only · no bank connection or automatic payments. · '+h($("release-version").textContent)+'</p>';
+ if(demoOnly)$("demo-scenario").onchange=e=>{try{switchDemo(e.target.value);$("demo-scenario").focus({preventScroll:true});}catch(err){notice(err.message);}};
+
  if(view==="forecast"){
   $("pay-day").onchange=e=>{paydayDay=e.target.value;$("pay-detail").innerHTML=payDetail(paydayDay);};
   $("pay-stress").onchange=e=>{paydayStress=e.target.checked;render();$("pay-stress").focus({preventScroll:true});};
@@ -376,4 +417,4 @@ $("main").addEventListener("click",ev=>{
  }catch(e){notice(e.message);}
 });
 route();
-if(!vault&&"serviceWorker" in navigator&&(location.protocol==="https:"||["localhost","127.0.0.1"].includes(location.hostname)))navigator.serviceWorker.register("./sw.js").catch(()=>{});
+if(!vault&&!demoOnly&&"serviceWorker" in navigator&&(location.protocol==="https:"||["localhost","127.0.0.1"].includes(location.hostname)))navigator.serviceWorker.register("./sw.js").catch(()=>{});
