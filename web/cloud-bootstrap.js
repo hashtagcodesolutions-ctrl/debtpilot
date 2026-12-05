@@ -5,9 +5,15 @@ import {actual} from "./engine.js";
 const shell=document.getElementById("product");
 const gate=document.getElementById("auth-gate");
 const status=document.getElementById("auth-status");
-const google=document.getElementById("google");
+const login=document.getElementById("password-login");
+const submit=document.getElementById("password-submit");
+const email=document.getElementById("auth-email");
+const password=document.getElementById("password");
 const close=document.getElementById("sign-out");
 const version=document.getElementById("release-version");
+const progress=document.getElementById("auth-progress");
+const buttonProgress=document.getElementById("password-progress");
+const passwordLabel=document.getElementById("password-label");
 const reload=document.getElementById("auth-retry");
 version.textContent=deployment.version;
 reload.onclick=()=>location.reload();
@@ -19,15 +25,19 @@ function hardHide(){
  if(dialog.open)dialog.close();
  gate.hidden=false;
 }
-function showGate(text,allowGoogle=false,allowReload=false){
- hardHide();
+function feedback(text,working=false){
+ progress.hidden=!working;
  status.textContent=text;
- google.hidden=!allowGoogle;
+}
+function showGate(text,allowLogin=false,allowReload=false,working=false){
+ hardHide();
+ feedback(text,working);
+ login.hidden=!allowLogin;
  reload.hidden=!allowReload;
 }
 
 async function start(){
- if(!deployment.url||!deployment.key){
+ if(!deployment.url||!deployment.key||!deployment.origin){
   showGate("This release is not connected to Supabase. No financial data can be entered.",false,false);
   return;
  }
@@ -35,17 +45,48 @@ async function start(){
   showGate("Use the published DebtPilot address to sign in. Preview logins are disabled.");
   const a=document.createElement("a");a.textContent="Open published DebtPilot";a.href=deployment.origin+"/";status.append(" ",a);return;
  }
- const client=createClient(deployment.url,deployment.key,{auth:{flowType:"pkce",detectSessionInUrl:true,persistSession:true,autoRefreshToken:true,storageKey:"debtpilot-google-session-v1"}});
+ const boundedFetch=(input,options={})=>{
+  if(typeof AbortSignal.timeout!=="function"||typeof AbortSignal.any!=="function")return fetch(input,options);
+  const deadline=AbortSignal.timeout(18000);
+  return fetch(input,{...options,signal:options.signal?AbortSignal.any([options.signal,deadline]):deadline});
+ };
+ const client=createClient(deployment.url,deployment.key,{global:{fetch:boundedFetch},auth:{flowType:"pkce",detectSessionInUrl:false,persistSession:true,autoRefreshToken:true,storageKey:"debtpilot-owner-session-v1"}});
  let active="",revision=0,busy=false;
  let removed=false;
- google.onclick=async()=>{
-  google.disabled=true;
-  const {error}=await client.auth.signInWithOAuth({provider:"google",options:{redirectTo:location.origin+"/",scopes:"openid email profile"}});
-  if(error){status.textContent="Google sign-in could not start. Try again.";google.disabled=false;}
+ login.onsubmit=async(event)=>{
+  event.preventDefault();
+  if(submit.disabled)return;
+  const secret=password.value;
+  if([...secret].length<12||new TextEncoder().encode(secret).length>72){
+   feedback("Use your DebtPilot password with at least 12 characters.");
+   password.focus();
+   return;
+  }
+  submit.disabled=true;
+  buttonProgress.hidden=false;
+  passwordLabel.textContent="Signing in…";
+  feedback("Checking your email and password…");
+  try{
+   const {data,error}=await client.auth.signInWithPassword({email:email.value.trim(),password:secret});
+   if(error||!data?.session){
+    feedback(error?.status===429?"Too many attempts. Wait a moment and try again.":error?.status===400||error?.status===401?"Email or password is incorrect.":"Sign-in is unavailable. Check your connection and try again.");
+    return;
+   }
+   showGate("Verifying your access…",false,false,true);
+   await openWorkspace(data.user??data.session.user);
+  }catch{
+   if(login.hidden)showGate("The workspace could not be opened securely. Reload to retry.",false,true);
+   else feedback("Sign-in is unavailable. Try again.");
+  }finally{
+   password.value="";
+   submit.disabled=false;
+   buttonProgress.hidden=true;
+   passwordLabel.textContent="Sign in";
+  }
  };
  const signout=async()=>{
   active="";removed=true;window.releaseVault=undefined;
-  showGate("Signing out…",false,false);
+  showGate("Signing out…",false,false,true);
   const {error}=await client.auth.signOut({scope:"local"});
   if(error){
    showGate("The workspace is hidden. Sign-out could not be confirmed. Reconnect and retry.",false,false);
@@ -56,15 +97,20 @@ async function start(){
  client.auth.onAuthStateChange((_event,session)=>{
   if(active&&session?.user?.id!==active){active="";removed=true;hardHide();location.reload();}
  });
- const callback=new URL(location.href);
- if(callback.searchParams.has("error")||new URLSearchParams(callback.hash.slice(1)).has("error")){
-  history.replaceState(null,"",location.pathname);
-  showGate("Google sign-in was not completed. Try again with an approved account.",true);
+ async function openWorkspace(user){
+ if(!user?.id){showGate("Sign in to open your private workspace.",true);return;}
+ feedback("Verifying your access…",true);
+ const id=user.id;active=id;
+ const grant=await client.rpc("debtpilot_is_owner");
+ if(removed)return;
+ if(grant.error){showGate("Could not verify owner access. No financial data was loaded.",false,true);return;}
+ if(grant.data!==true||user.is_anonymous!==false||!user.email_confirmed_at){
+  active="";
+  await client.auth.signOut({scope:"local"});
+  showGate("This account cannot open the DebtPilot workspace.",true);
   return;
  }
- const {data:{user},error}=await client.auth.getUser();
- if(error||!user){showGate("Sign in to open your private workspace.",true);return;}
- const id=user.id;active=id;
+ feedback("Loading your private workspace…",true);
  const table=()=>client.from("debtpilot_workspaces");
  const loaded=await table().select("payload,revision").eq("user_id",id).maybeSingle();
  if(removed)return;
@@ -94,5 +140,9 @@ async function start(){
  await import("./app.js");
  if(removed)return;
  shell.hidden=false;gate.hidden=true;close.hidden=false;
+ }
+ const {data:{user},error}=await client.auth.getUser();
+ if(error||!user){showGate("Sign in to open your private workspace.",true);return;}
+ await openWorkspace(user);
 }
 start().catch(()=>showGate("The workspace could not be opened securely. Reload to retry.",false,true));
