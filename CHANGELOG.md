@@ -1,3 +1,9 @@
+# v1.4.0 · Glass workspace
+
+- Reworked the four tabs with a purple glass shell, module accents, desktop sidebar and mobile navigation.
+- Added a debt progress ring, prioritized cash figures and restyled sheets and charts.
+- No change to repayment calculations, login settings, demo scenarios, or database records.
+
 # v1.3.1 · Sign-in paused for demo
 
 - Five fictional scenarios show mixed loans, a shortfall, delayed project income, settled loans and no upcoming salary. Demo edits reset on refresh; no account data is read or written.
