@@ -6,7 +6,7 @@ const markup=readFileSync(new URL("../web/index.html",import.meta.url),"utf8");
 const bootstrap=readFileSync(new URL("../web/cloud-bootstrap.js",import.meta.url),"utf8").replace(/^import .*;$/gm,"");
 const origin="https://debtpilot.example";
 const request={preventDefault(){}};
-function mount({user=null, owner=false, logoutError=null, pageOrigin=origin, signIn=null, load=null}={}){
+function mount({user=null, owner=false, logoutError=null, pageOrigin=origin, signIn=null, load=null,demoOnly=false}={}){
  const elements=new Map(Array.from(markup.matchAll(/<[^>]+ id="([^"]+)"[^>]*>/g),([tag,id])=>[id,{hidden:/\bhidden\b/.test(tag),value:"",textContent:"",disabled:false,focus(){},append(){}}]));
  const calls=[];
  const client={
@@ -17,8 +17,8 @@ function mount({user=null, owner=false, logoutError=null, pageOrigin=origin, sig
   from(){calls.push(["ledger"]);return {select(){return {eq(){return {async maybeSingle(){return load?load():{data:null}}}}}}}}};
  const document={getElementById:id=>elements.get(id),createElement:()=>({})};
  const location={origin:pageOrigin,href:pageOrigin+"/",pathname:"/",replace:x=>calls.push(["navigate",x])};
- const context={createClient:()=>client,deployment:{url:"x",key:"y",origin,version:"test"},document,location,history:{},URL,URLSearchParams,TextEncoder,window:{},Blob};
- const source=bootstrap.replace('await import("./app.js");','await Promise.resolve();').replace(/^start\(\)/m,"globalThis.ready=start()");
+ const context={createClient:()=>{if(demoOnly)throw Error("Demo mode opened Supabase");return client},deployment:{url:"x",key:"y",origin,version:"test",demoOnly},document,location,history:{},URL,URLSearchParams,TextEncoder,window:{},Blob};
+ const source=bootstrap.replaceAll('await import("./app.js");','await Promise.resolve();').replace(/^start\(\)/m,"globalThis.ready=start()");
  runInNewContext(source,context);
  return {elements,calls,ready:context.ready};
 }
@@ -98,4 +98,19 @@ test("incorrect credentials stop the spinner and can be retried",async()=>{
  assert.equal(e.get("password").value,"");
  assert.match(e.get("auth-status").textContent,/Email or password is incorrect/);
  assert.deepEqual(calls.map(x=>x[0]),["signin"]);
+});
+
+test("demo mode opens the app before initializing Supabase",async()=>{
+ const {elements:e,calls,ready}=mount({demoOnly:true});
+ await ready;
+ assert.equal(e.get("product").hidden,false);
+ assert.equal(e.get("auth-gate").hidden,true);
+ assert.equal(e.get("sign-out").hidden,true);
+ assert.deepEqual(calls,[]);
+});
+test("demo mode is not enabled on the wrong origin",async()=>{
+ const {elements:e,calls,ready}=mount({demoOnly:true,pageOrigin:"https://preview.example"});
+ await ready;
+ assert.equal(e.get("product").hidden,true);
+ assert.deepEqual(calls,[]);
 });
