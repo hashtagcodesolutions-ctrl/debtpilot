@@ -35,6 +35,8 @@ dialog{max-height:88dvh;width:min(100% - 1.2rem,34rem);background:var(--canvas);
 
 .auth-form:not([hidden]){display:grid;gap:.8rem;margin:1rem 0}.auth-form .btn{justify-self:start}
 
+.demo-mode{background:var(--wash);border-radius:.7rem;padding:.65rem .75rem;margin:.4rem 0 1rem;font-size:.83rem;display:grid;gap:.5rem}.demo-mode select{max-width:26rem}
+
 /* Phone-first controls; the sheet body scrolls independently of its header and footer. */
 header{gap:.5rem;justify-content:space-between;padding-top:calc(.55rem + env(safe-area-inset-top))}
 .header-actions{display:flex;align-items:center;gap:.45rem}

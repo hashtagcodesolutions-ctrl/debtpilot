@@ -18,7 +18,10 @@ if(key&&!/^sb_publishable_[A-Za-z0-9_-]+$/.test(key))throw new Error("Use the Su
 if(origin&&(!/^https:\/\/[a-z0-9][a-z0-9.-]+$/.test(origin)||new URL(origin).origin!==origin))throw new Error("Use the exact HTTPS production origin without a trailing slash.");
 const version=JSON.parse(readFileSync(w("./package.json"),"utf8")).version;
 const commit=(process.env.COMMIT_REF??process.env.GITHUB_SHA??"").match(/^[0-9a-f]{7,64}$/i)?.[0]?.slice(0,10);
-const config={url,key,origin,version:"v"+version+(commit?" · "+commit:"")};
+const mode=process.env.DEBTPILOT_DEMO_MODE??"false";
+if(!["true","false"].includes(mode))throw new Error("DEBTPILOT_DEMO_MODE must be true or false.");
+const demoOnly=mode==="true" && process.env.CONTEXT==="production";
+const config={url:demoOnly?"":url,key:demoOnly?"":key,origin,demoOnly,version:"v"+version+(commit?" · "+commit:"")};
 writeFileSync(w("./dist/deploy-config.js"),"export const deployment = "+JSON.stringify(config)+";\n");
 const {build}=await import("esbuild");
 await build({entryPoints:["dist/cloud-bootstrap.js"], outfile:"dist/cloud-bootstrap.bundle.js", bundle:true,
@@ -29,7 +32,7 @@ writeFileSync(w("./dist/index.html"),readFileSync(w("./dist/index.html"),"utf8")
 // Keep cloud configuration and CSP in one build, for both Git and manual Netlify releases.
 const headers=`/*
   X-Content-Type-Options: nosniff
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'${url?" "+url:""}; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'${url&&!demoOnly?" "+url:""}; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'
   Referrer-Policy: strict-origin-when-cross-origin
   X-Frame-Options: DENY
   Permissions-Policy: camera=(), microphone=(), geolocation=()

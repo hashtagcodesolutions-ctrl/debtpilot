@@ -37,13 +37,20 @@ function showGate(text,allowLogin=false,allowReload=false,working=false){
 }
 
 async function start(){
- if(!deployment.url||!deployment.key||!deployment.origin){
+ if(!deployment.origin||(!deployment.demoOnly&&(!deployment.url||!deployment.key))){
   showGate("This release is not connected to Supabase. No financial data can be entered.",false,false);
   return;
  }
  if(deployment.origin&&location.origin!==deployment.origin){
   showGate("Use the published DebtPilot address to sign in. Preview logins are disabled.");
   const a=document.createElement("a");a.textContent="Open published DebtPilot";a.href=deployment.origin+"/";status.append(" ",a);return;
+ }
+ if(deployment.demoOnly===true){
+  showGate("Opening the demo…",false,false,true);
+  window.releaseDemoMode=true;
+  await import("./app.js");
+  shell.hidden=false;gate.hidden=true;
+  return;
  }
  const boundedFetch=(input,options={})=>{
   if(typeof AbortSignal.timeout!=="function"||typeof AbortSignal.any!=="function")return fetch(input,options);
