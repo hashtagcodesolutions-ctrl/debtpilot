@@ -1,3 +1,9 @@
+# v1.4.1 · Calm Finance
+
+- Adapted the supplied Stitch reference into an evergreen, light, mobile-first workspace.
+- Reorganized the overview, active and settled loans, activity, and forecast. Retained existing entry sheets, scenario controls, and settings.
+- No changes to the ledger, forecast engine, demo isolation, authentication policy, or Supabase.
+
 # v1.4.0 · Glass workspace
 
 - Reworked the four tabs with a purple glass shell, module accents, desktop sidebar and mobile navigation.
