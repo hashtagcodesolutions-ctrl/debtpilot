@@ -91,7 +91,7 @@ function error(e){
  const msg=$("form-error");
  msg.textContent=e.message??String(e);
  msg.hidden=false;
- if(diag.open)msg.scrollIntoView({block:"nearest"});
+ if(diag.open){msg.tabIndex=-1;msg.focus({preventScroll:true});msg.scrollIntoView({block:"nearest"});}
 }
 $("form").addEventListener("submit",async ev=>{
  ev.preventDefault();
@@ -226,8 +226,8 @@ function row(icon,title,sub,amount,cl=""){
  return '<div class="row"><span class="tile '+cl+'" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="'+(rowIcon[icon]||rowIcon["·"])+'"/></svg>'+'</span><div><strong>'+h(title)+'</strong><small>'+h(sub)+'</small></div>'+amount+'</div>';
 }
 const am=(v,c="")=>'<strong class="amount '+c+'">'+h(fmt(v))+'</strong>';
-const head=(t,p)=>'<section class="intro"><p class="eyebrow">DebtPilot workspace</p><h1>'+t+'</h1><p>'+p+'</p></section>';
-const quickEntry=()=>'<section class="quick-entry" aria-label="Quick entry"><h2>Quick entry</h2><div class="quick-actions">'+btn("entry:expense","＋ Expense","primary")+btn("entry:income","＋ Income")+btn("entry:payment","＋ Payment")+'</div></section>';
+const head=(t,p)=>'<section class="intro"><h1>'+t+'</h1><p>'+p+'</p></section>';
+const quickEntry=()=>'<section class="quick-entry" aria-label="Quick entry"><h2>Quick entry</h2><div class="quick-actions">'+btn("entry:expense","+ Expense","primary")+btn("entry:income","+ Income")+btn("entry:payment","+ Payment")+'</div></section>';
 function home(){
  const open=[...financial.live.values()].reduce((a,x)=>a+x.p+x.i+x.f,0n);
  const original=data.loans.reduce((a,l)=>a+cents(l.original),0n), pct=original>0n?Math.max(0,Math.min(100,Number((original-open)*100n/original))):0;
@@ -236,26 +236,28 @@ function home(){
  const planRows=base.payments.filter(p=>p.kind==="required"||p.date!==today||cents(base.safeNow)>0n).slice(0,5).map(p=>row(p.kind==="required"?"▣":"↗",p.name,fd(p.date)+" · "+p.reason,am(p.amount))).join("");
  const conflict=base.issues.find(i=>i.code==="reserve"||i.code==="minimum"||i.code==="deadline");
  const label=data.sample?"Fictional demo · LKR":vault?"Private account · LKR":"This browser · LKR";
- return '<section class="intro dashboard-intro"><p class="eyebrow">Cash flow overview</p><h1>Your money plan</h1><p>Keep cash for what’s due, then see what you can safely repay.</p></section>'+
- '<div class="dashboard-grid"><section class="hero debt-hero"><div class="debt-copy"><p class="eyebrow">'+h(label)+(localOK?"":" · storage unavailable")+'</p><h2>Debt progress</h2><div class="hero-facts"><div><span>Outstanding debt</span><strong>'+h(fmt(money(open)))+'</strong></div><div><span>Estimated debt-free</span><strong>'+h(base.feasibleDate?fd(base.feasibleDate):"Not yet projected")+'</strong></div></div></div>'+
- '<div class="payoff-ring" role="progressbar" aria-label="Estimated debt progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+pct+'"><svg viewBox="0 0 112 112" aria-hidden="true"><defs><linearGradient id="debt-ring" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#ffc2f8"/><stop offset="1" stop-color="#a069ff"/></linearGradient></defs><circle class="ring-track" cx="56" cy="56" r="47"/>'+(pct?'<circle class="ring-value" cx="56" cy="56" r="47" pathLength="100" stroke-dasharray="'+pct+' 100"/>':'')+'</svg><div><strong>'+pct+'%</strong><span>paid off</span></div></div></section>'+
- '<section class="cash-summary" aria-label="Cash available and safe extra"><div><p class="eyebrow">Available cash</p><div class="cash-total">'+h(fmt(base.open))+'</div><p class="caption">Safe extra today <strong>'+h(fmt(base.safeNow))+'</strong></p></div><button class="orb-action" type="button" data-action="entry:expense" aria-label="Record expense"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></section></div>'+
+ return '<section class="intro dashboard-intro"><h1>Overview</h1><p>'+h(label)+(localOK?"":" · storage unavailable")+'</p></section>'+
+ '<div class="dashboard-grid"><section class="overview-card"><h2>Total debt</h2><strong class="overview-amount">'+h(fmt(money(open)))+'</strong>'+
+ (original>0n?'<progress max="100" value="'+pct+'" aria-label="Share of original debt paid"></progress><p class="overview-progress"><span>'+pct+'% paid off</span><span>Original '+h(fmt(money(original)))+'</span></p>':'')+
+ '<p class="overview-line"><span>Debt-free estimate</span><strong>'+h(base.feasibleDate?fd(base.feasibleDate):"Not yet projected")+'</strong></p></section>'+
+ '<section class="overview-card"><h2>Available cash</h2><strong class="overview-amount">'+h(fmt(base.open))+'</strong><div class="cash-facts"><p class="overview-line"><span>Protected cash</span><strong>'+h(fmt(now.reserve))+'</strong></p><p class="overview-line"><span>Safe extra today</span><strong>'+h(fmt(base.safeNow))+'</strong></p></div></section></div>'+
+ (conflict?'<p class="alert"><strong>Review your cash plan.</strong> '+h(conflict.name)+" · "+h(fd(conflict.date))+" · short by "+h(fmt(conflict.amount))+". Check the forecast before paying extra.</p>":"")+
  quickEntry()+
- '<div class="metrics home-metrics">'+[["Expenses recorded this month",fmt(money(spent))],["Protected cash",fmt(now.reserve)]].map(([a,b])=>'<div class="metric"><span>'+h(a)+'</span><strong>'+h(b)+'</strong></div>').join("")+'</div>'+
- '<div class="payday-link"><p>'+ (payView.next?'Next scheduled salary: <strong>'+h(fd(payView.next.date))+'</strong>':'Set up a salary date to forecast payday.')+'</p><a class="btn" href="#forecast">Open Payday Forecast <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M9 6h9v9"/></svg></a></div>'+
- (conflict?'<p class="alert">'+h(conflict.name)+" · "+h(fd(conflict.date))+" · short by "+h(fmt(conflict.amount))+". Review the forecast before adding an extra payment.</p>":"")+
- '<section class="section"><h2>Next payments</h2><p class="caption">Recommendations only. Actual balances change when you record a payment.</p>'+(planRows||'<p class="empty">No upcoming payments found. Check income, loan terms and minimum dates.</p>')+'</section>';
+ '<section class="section"><h2>Next payments</h2><p class="caption">Estimates only. Record payments after they happen.</p>'+(planRows?'<div class="list-card">'+planRows+'</div>':'<p class="empty">No upcoming payments found. Check income, loan terms and minimum dates.</p>')+'</section>'+
+ '<div class="payday-link"><p>'+ (payView.next?'Next scheduled salary: <strong>'+h(fd(payView.next.date))+'</strong>':'Set up a salary date to forecast payday.')+'</p><a class="btn" href="#forecast">View Payday Forecast <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M9 6h9v9"/></svg></a></div>'+
+ '<p class="overview-line"><span>Expenses recorded this month</span><strong>'+h(fmt(money(spent)) )+'</strong></p>';
 }
 function loans(){
- const rows=[...financial.live.values()].sort((a,b)=>Number(!!a.loan.archived)-Number(!!b.loan.archived)).map(x=>{
+ const card=x=>{
   const l=x.loan, outstanding=x.p+x.i+x.f;
-  return '<details class="detail loan-card"><summary><span class="loan-label">'+h(l.name)+(l.archived?' <small>Archived</small>':'')+'</span><span class="loan-total">'+h(fmt(money(outstanding)))+'</span></summary>'+
+  return '<details class="detail loan-card"><summary><span class="loan-label">'+h(l.name)+'<small>'+(l.archived?"Archived":outstanding===0n?"Settled":l.due?"First minimum due "+h(fd(l.due)):h(l.type))+'</small>'+'</span><span class="loan-total">'+h(fmt(money(outstanding)))+'</span></summary>'+
    '<p class="caption">'+h(l.type)+' · '+h(method[l.method])+' · Personal priority '+l.priority+(l.reason?' · '+h(l.reason):'')+'</p>'+
    '<p class="caption">Principal '+h(fmt(money(x.p)))+' · Interest '+h(fmt(money(x.i)))+' · Fees '+h(fmt(money(x.f)))+'</p>'+
    '<p class="caption">Minimum '+h(fmt(l.minimum))+(l.due?' · first due '+h(fd(l.due)):'')+(l.deadline?' · hard deadline '+h(fd(l.deadline)):'')+'</p><div class="actions">'+
    btn("loan:"+l.id,"Edit loan")+(!l.archived&&outstanding>0n?btn("pay:"+l.id,"Record payment","primary"):"")+'</div></details>';
- }).join("");
- return head("Loans","Keep lender terms and actual balances in one place.")+btn("loan","+ Add loan","primary full")+'<section class="section"><h2>Loan master</h2>'+(rows||'<p class="empty">Add a loan to set its terms, minimums and priority.</p>')+'</section>';
+ };
+ const all=[...financial.live.values()], active=all.filter(x=>!x.loan.archived&&x.p+x.i+x.f>0n), settled=all.filter(x=>x.loan.archived||x.p+x.i+x.f===0n);
+ return head("Loans","Manage balances, lender terms and payments.")+btn("loan","+ Add loan","primary")+'<section class="section"><h2>Active borrowing</h2>'+(active.map(card).join("")||'<p class="empty">No active loans. Add a loan to start tracking.</p>')+'</section>'+(settled.length?'<section class="section"><h2>Settled &amp; archived</h2>'+settled.map(card).join("")+'</section>':"");
 }
 function activity(){
  let prev="";
@@ -270,9 +272,9 @@ function activity(){
  const selected=financial.eligible.filter(x=>x.date.startsWith(today.slice(0,7)));
  const sumKind=k=>fmt(money(selected.filter(e=>e.kind===k).reduce((n,x)=>n+cents(x.amount),0n)));
  return head("Activity","Your income, expenses and payments.")+'<div class="actions">'+btn("schedule","Schedule income or bill")+'</div>'+quickEntry()+
- '<section class="section"><h2>This month</h2><div class="metrics">'+["income","expense","payment"].map(k=>'<div class="metric"><span>'+h(entries[k])+'</span><strong>'+h(sumKind(k))+'</strong></div>').join("")+'</div></section>'+
+ '<section class="section"><h2>This month</h2><div class="metrics three">'+["income","expense","payment"].map(k=>'<div class="metric"><span>'+h(entries[k])+'</span><strong>'+h(sumKind(k))+'</strong></div>').join("")+'</div></section>'+
  (occurrences?'<section class="section"><h2>Due to record</h2>'+occurrences+'</section>':"")+
- '<section class="section"><h2>Actual entries</h2>'+(actualRows||'<p class="empty">No posted activity yet.</p>')+'</section><section class="section"><h2>Scheduled cash flow</h2>'+
+ '<section class="section"><h2>Recorded activity</h2>'+(actualRows||'<p class="empty">No posted activity yet.</p>')+'</section><section class="section"><h2>Scheduled cash flow</h2>'+
  (schedules||'<p class="empty">Add a fixed salary, estimated project payment or repeating expense.</p>')+'</section>';
 }
 function chart(points,type,goal){
@@ -377,7 +379,7 @@ function forecast(){
  '<section class="section"><h2>Strategy comparison</h2><table class="smalltable"><thead><tr><th>Strategy</th><th>Projected payoff</th><th>Interest + fees</th></tr></thead><tbody>'+
  q.alternatives.map(a=>'<tr class="'+(a.strategy===q.publishedStrategy?"highlight":"")+'"><td>'+h(a.strategy)+'</td><td>'+h(a.safe?fd(a.date):"Not safe")+'</td><td>'+h(fmt(a.cost))+'</td></tr>').join("")+'</tbody></table><p class="caption">Bounded rule-based comparison. It does not prove every possible plan infeasible.</p></section>';
 }
-const demoBanner=()=>'<section class="demo-mode" aria-label="Demo controls"><p><strong>Demo mode · Sign-in paused</strong><br>Fictional data only. Edits reset when you reload or switch scenarios.</p>'+
+const demoBanner=()=>'<section class="demo-mode" aria-label="Demo controls"><p><strong class="demo-label">Demo · Sign-in paused</strong>Sample data. Edits reset on reload or scenario change.</p>'+
  '<label>Demo scenario<select id="demo-scenario">'+opts(demoCases,demoCase)+'</select></label></section>';
 function switchDemo(id){
  if(!Object.hasOwn(demoCases,id))return;

@@ -1,4 +1,4 @@
-const CACHE="debtpilot-sado-static-v2";
+const CACHE="debtpilot-sado-static-v3";
 const STATIC=["./","./index.html","./app.css","./app.js","./engine.js","./personal.js","./manifest.webmanifest","./icon-192.png","./icon-512.png"];
 self.addEventListener("install",event=>event.waitUntil(caches.open(CACHE).then(c=>c.addAll(STATIC))));
 self.addEventListener("activate",event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith("debtpilot-sado-static-")&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
